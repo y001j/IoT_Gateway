@@ -47,8 +47,10 @@ type DataPointsTracker struct {
 
 // LightweightMetrics 轻量级指标收集器
 type LightweightMetrics struct {
-	mu        sync.RWMutex
-	startTime time.Time
+	// errorsSampledAt 上次同步错误数的时间，用于计算每秒错误数
+	errorsSampledAt time.Time
+	mu              sync.RWMutex
+	startTime       time.Time
 
 	// 更新管理器
 	updateCtx    context.Context
@@ -102,6 +104,9 @@ type SystemMetrics struct {
 	// 系统（整机）内存，来自系统采集器；采集不到时为 0
 	SystemMemoryUsedBytes  int64 `json:"system_memory_used_bytes"`
 	SystemMemoryTotalBytes int64 `json:"system_memory_total_bytes"`
+	// 数据目录所在磁盘的已用量和总容量
+	DiskUsedBytes  int64 `json:"disk_used_bytes"`
+	DiskTotalBytes int64 `json:"disk_total_bytes"`
 	// 网络累计流量指标
 	NetworkInBytes    int64 `json:"network_in_bytes"`
 	NetworkOutBytes   int64 `json:"network_out_bytes"`
@@ -297,6 +302,8 @@ func (m *LightweightMetrics) UpdateSystemMetrics() {
 			m.SystemMetrics.SystemMemoryPercent = systemMetrics.MemoryUsage
 			m.SystemMetrics.SystemMemoryUsedBytes = utils.SaturatingInt64(systemMetrics.MemoryUsageBytes)
 			m.SystemMetrics.SystemMemoryTotalBytes = utils.SaturatingInt64(systemMetrics.MemoryTotalBytes)
+			m.SystemMetrics.DiskUsedBytes = utils.SaturatingInt64(systemMetrics.DiskUsageBytes)
+			m.SystemMetrics.DiskTotalBytes = utils.SaturatingInt64(systemMetrics.DiskTotalBytes)
 
 			// 网络累计流量指标
 			m.SystemMetrics.NetworkInBytes = utils.SaturatingInt64(systemMetrics.NetworkInBytes)
@@ -442,6 +449,53 @@ func (m *LightweightMetrics) UpdateConnectionMetrics(activeConns int, totalConns
 	m.ConnectionMetrics.FailedConnections = failedConns
 
 	m.LastUpdated = time.Now()
+}
+
+// UpdateGatewayConnections 同步实例计数和 NATS 连接状态。
+func (m *LightweightMetrics) UpdateGatewayConnections(totalAdapters, runningAdapters, totalSinks, runningSinks int, connected bool, natsURL string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.GatewayMetrics.TotalAdapters = totalAdapters
+	m.GatewayMetrics.RunningAdapters = runningAdapters
+	m.GatewayMetrics.TotalSinks = totalSinks
+	m.GatewayMetrics.RunningSinks = runningSinks
+	m.GatewayMetrics.NATSConnected = connected
+	m.GatewayMetrics.NATSConnectionURL = natsURL
+}
+
+// UpdateRuntimeStats 同步插件实例的运行统计。totalErrors 是各实例错误数之和（实例重启后会变小），
+// queueLength 是连接器分发队列中等待写入的批次数。以前这些字段从未赋值，页面上恒为 0
+func (m *LightweightMetrics) UpdateRuntimeStats(runningInstances int, totalErrors int64, queueLength int, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.ConnectionMetrics.ActiveConnections = runningInstances
+	// 即使没有新批次，也采样计数，使停止采集后的速率回到 0。
+	m.calculateRealTimeRate(m.DataMetrics.TotalDataPoints, m.DataMetrics.TotalBytesProcessed, now)
+	if !m.errorsSampledAt.IsZero() {
+		if elapsed := now.Sub(m.errorsSampledAt).Seconds(); elapsed > 0 {
+			delta := totalErrors - m.ErrorMetrics.TotalErrors
+			if delta < 0 {
+				delta = 0
+			}
+			m.ErrorMetrics.ErrorsPerSecond = float64(delta) / elapsed
+		}
+	}
+	m.errorsSampledAt = now
+	m.ErrorMetrics.TotalErrors = totalErrors
+	m.ErrorMetrics.ErrorRate = 0
+	if m.DataMetrics.TotalDataPoints > 0 {
+		m.ErrorMetrics.ErrorRate = float64(totalErrors) / float64(m.DataMetrics.TotalDataPoints)
+	}
+	m.DataMetrics.DataQueueLength = queueLength
+}
+
+// SetRuleEngineStatus 设置规则引擎状态（running / disabled）
+func (m *LightweightMetrics) SetRuleEngineStatus(status string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.RuleMetrics.RuleEngineStatus = status
 }
 
 // UpdateRuleMetrics 更新规则引擎指标

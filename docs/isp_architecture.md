@@ -2,7 +2,24 @@
 
 ## 系统架构概览
 
-ISP (IoT Sidecar Protocol) 协议采用客户端-服务器架构，Gateway作为客户端，Sidecar作为服务器。
+ISP (IoT Sidecar Protocol) 协议采用客户端-服务器架构，Gateway作为客户端，Sidecar作为服务器。外部插件用于接入网关没有内置支持的协议，或用其他语言实现采集程序；Modbus 推荐使用内置适配器（[Modbus 适配器](modbus_adapter.md)），`plugins/modbus-sidecar` 是 ISP 插件的示例实现。
+
+**插件的发现和启动**（`internal/plugin/loader.go`）：
+
+- 网关启动时扫描 `gateway.plugins_dir`（默认 `./plugins`）下的插件描述文件（JSON），`mode: "isp-sidecar"` 的插件以子进程方式启动 `entry` 指定的可执行文件。
+- Sidecar 监听的端口由描述文件的 `isp_port` 指定（通过环境变量 `ISP_PORT` 传给子进程），默认 50052；网关作为客户端连接该端口。
+- 插件在 Web 插件页面中按描述文件的 `name` 显示和启停。
+
+```json
+{
+  "name": "modbus-sensor",
+  "version": "1.0.0",
+  "type": "adapter",
+  "mode": "isp-sidecar",
+  "entry": "modbus-sidecar/modbus-sidecar.exe",
+  "isp_port": 62000
+}
+```
 
 ## 组件架构图
 
@@ -292,24 +309,7 @@ graph TB
 
 ## 安全考虑
 
-```mermaid
-graph TD
-    A[网络安全] --> B[TLS加密]
-    A --> C[IP白名单]
-    A --> D[端口防火墙]
-    
-    E[数据安全] --> F[消息校验]
-    E --> G[数据验证]
-    E --> H[异常过滤]
-    
-    I[访问控制] --> J[认证机制]
-    I --> K[授权检查]
-    I --> L[审计日志]
-    
-    style A fill:#ffebee
-    style E fill:#e8f5e8
-    style I fill:#e1f5fe
-```
+ISP 连接目前**没有加密和认证**：Sidecar 应只监听本机回环地址（网关和 Sidecar 部署在同一台机器上），不要把 ISP 端口暴露到网络上。Sidecar 发来的数据点和其他适配器一样进入采集管道，规则引擎的校验和过滤同样适用。
 
 ## 总结
 

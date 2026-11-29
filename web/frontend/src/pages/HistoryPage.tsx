@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout/PageHeader';
+import { percentFormat } from '../utils/systemMetrics';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, App, Button, Card, Col, DatePicker, Empty, InputNumber, Popconfirm, Progress, Row, Select, Space,
@@ -151,14 +153,15 @@ const HistoryPage: React.FC = () => {
 
   if (status && !status.enabled) {
     return (
-      <Card title="历史数据">
+      <div>
+        <PageHeader title="历史数据" />
         <Alert
           type="info"
           showIcon
           message="本地暂存未开启"
           description="在 config.yaml 中设置 storage.enabled: true 后重启网关，即可在本地保存近期采集数据并在此查询。"
         />
-      </Card>
+      </div>
     );
   }
 
@@ -202,6 +205,7 @@ const HistoryPage: React.FC = () => {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <PageHeader title="历史数据" description="查询本地采集记录和连接器积压" />
       <Card
         title="本地存储"
         extra={<Button icon={<ReloadOutlined />} onClick={loadStatus}>刷新</Button>}
@@ -221,7 +225,7 @@ const HistoryPage: React.FC = () => {
           <Col xs={12} md={6}><Statistic title="占用" value={formatBytes(stream?.bytes ?? 0)} /></Col>
           <Col xs={12} md={6}>
             <div style={{ color: 'rgba(0,0,0,0.45)', marginBottom: 4 }}>容量使用</div>
-            <Progress percent={Math.round((stream?.usage_ratio ?? 0) * 100)} status={(stream?.usage_ratio ?? 0) > 0.9 ? 'exception' : 'normal'} />
+            <Progress percent={Math.round((stream?.usage_ratio ?? 0) * 100)} status={(stream?.usage_ratio ?? 0) > 0.9 ? 'exception' : 'normal'} format={percentFormat} />
           </Col>
           <Col xs={12} md={6}>
             <Statistic title="最早数据" value={stream?.first_time && stream.messages > 0 ? dayjs(stream.first_time).format('MM-DD HH:mm:ss') : '-'} />
@@ -250,7 +254,7 @@ const HistoryPage: React.FC = () => {
         )}
       </Card>
 
-      <Card title="历史数据">
+      <Card title="采集记录">
         <Space wrap style={{ marginBottom: 16 }}>
           <Select
             showSearch
@@ -308,6 +312,7 @@ const HistoryPage: React.FC = () => {
           <Table
             size="small"
             rowKey={(r) => r.t}
+            scroll={{ x: 550 }}
             dataSource={result.points}
             pagination={{ pageSize: 20 }}
             columns={[
@@ -325,6 +330,7 @@ const HistoryPage: React.FC = () => {
             size="small"
             rowKey="key"
             pagination={false}
+            scroll={{ x: 600 }}
             dataSource={latest}
             onRow={(r) => ({ onClick: () => setKey(r.key), style: { cursor: 'pointer' } })}
             columns={[

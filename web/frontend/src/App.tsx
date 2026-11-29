@@ -1,6 +1,6 @@
 import React, { useEffect, Suspense, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, theme, Spin, App as AntdApp } from 'antd';
+import { ConfigProvider, Spin, App as AntdApp } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useAuthStore } from './store/authStore';
 import ProtectedRoute from './components/router/ProtectedRoute';
@@ -15,6 +15,7 @@ const SystemPage = React.lazy(() => import('./pages/SystemPage'));
 const AlertsPage = React.lazy(() => import('./pages/AlertsPage').then(module => ({ default: module.AlertsPage })));
 const MonitoringPage = React.lazy(() => import('./pages/MonitoringPage'));
 const HistoryPage = React.lazy(() => import('./pages/HistoryPage'));
+const ControlPage = React.lazy(() => import('./pages/ControlPage'));
 
 import './App.css';
 
@@ -101,46 +102,28 @@ function App() {
   return (
     <ConfigProvider 
       locale={zhCN}
+      button={{ autoInsertSpace: false }}
       theme={{
-        algorithm: theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#16a34a', // 绿色主色调
-          colorSuccess: '#16a34a',
-          colorInfo: '#16a34a',
-          colorLink: '#16a34a',
-          borderRadius: 6,
+          colorPrimary: '#1554d1',
+          colorInfo: '#1554d1',
+          colorLink: '#1554d1',
+          colorSuccess: '#147d62',
+          colorText: '#15283e',
+          colorTextSecondary: '#526479',
+          colorBgLayout: '#f1f5f9',
+          colorBorder: '#d4dfea',
+          fontFamily: '"Aptos", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          controlHeight: 36,
         },
         components: {
-          Button: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-            colorPrimaryActive: '#166534',
-          },
-          Menu: {
-            colorPrimary: '#16a34a',
-            colorPrimaryBorder: '#16a34a',
-            colorPrimaryHover: '#15803d',
-          },
-          Tabs: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-            colorPrimaryActive: '#166534',
-          },
-          Select: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-          },
-          Input: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-          },
-          Switch: {
-            colorPrimary: '#16a34a',
-          },
-          Progress: {
-            colorPrimary: '#16a34a',
-          },
-        }
+          Card: { headerFontSize: 15, headerHeight: 54, bodyPadding: 20, bodyPaddingSM: 14 },
+          Table: { headerBg: '#f3f6fa', headerColor: '#41566d', rowHoverBg: '#edf4ff' },
+          Tabs: { horizontalItemGutter: 22 },
+          Button: { primaryShadow: 'none', defaultShadow: 'none' },
+        },
       }}
     >
       <AntdApp>
@@ -184,6 +167,11 @@ function App() {
                 <Route path="history" element={
                   <Suspense fallback={<PageLoader />}>
                     <HistoryPage />
+                  </Suspense>
+                } />
+                <Route path="control" element={
+                  <Suspense fallback={<PageLoader />}>
+                    <ControlPage />
                   </Suspense>
                 } />
                 <Route path="system" element={

@@ -9,6 +9,11 @@ import type {
 
 import type { LightweightMetrics } from './lightweightMetricsService';
 export const systemService = {
+  async downloadDiagnostics(): Promise<Blob> {
+    const response = await api.get<Blob>('/system/diagnostics', { responseType: 'blob' });
+    return response.data;
+  },
+
   // 获取系统状态
   async getStatus(): Promise<SystemStatus> {
     const response = await api.get('/system/status');

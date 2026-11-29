@@ -29,6 +29,11 @@ type SystemMetrics struct {
 	DiskUsage           float64   `json:"disk_usage"`
 	NetworkInBytes      int64     `json:"network_in_bytes"`
 	NetworkOutBytes     int64     `json:"network_out_bytes"`
+	// 整机内存、数据目录所在磁盘的已用量和总量（字节）
+	MemoryUsedBytes  int64 `json:"memory_used_bytes"`
+	MemoryTotalBytes int64 `json:"memory_total_bytes"`
+	DiskUsedBytes    int64 `json:"disk_used_bytes"`
+	DiskTotalBytes   int64 `json:"disk_total_bytes"`
 }
 
 // HealthCheck 健康检查

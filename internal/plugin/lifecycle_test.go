@@ -16,9 +16,9 @@ func lifecycleViper() *viper.Viper {
 	v.Set("gateway.pipeline.batch_size", 5)
 	v.Set("gateway.pipeline.flush_interval", "10ms")
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "mock1", "type": "mock",
-		"config": map[string]interface{}{"name": "mock1", "type": "mock", "interval": "20ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "sensor-1", "key": "temp", "min_value": 1.0, "max_value": 2.0}}},
+		"name": "mock1", "type": "test_source",
+		"config": map[string]interface{}{"name": "mock1", "type": "test_source", "interval": "20ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "sensor-1", "key": "temp", "value": 1.5}}},
 	}})
 	v.Set("northbound.sinks", []interface{}{
 		map[string]interface{}{"name": "console1", "type": "console", "params": map[string]interface{}{}},

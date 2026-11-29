@@ -13,7 +13,6 @@ import (
 	"github.com/y001j/iot-gateway/internal/model"
 	_ "github.com/y001j/iot-gateway/internal/northbound/console"
 	"github.com/y001j/iot-gateway/internal/southbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 // startFailAdapter 初始化成功、启动失败
@@ -25,9 +24,9 @@ func (startFailAdapter) Start(context.Context, chan<- model.Point) error { retur
 func (startFailAdapter) Stop() error                                     { return nil }
 
 func mockAdapterCfg(name string) map[string]interface{} {
-	return map[string]interface{}{"name": name, "type": "mock",
-		"config": map[string]interface{}{"name": name, "type": "mock", "interval": "50ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k", "min_value": 1.0, "max_value": 2.0}}}}
+	return map[string]interface{}{"name": name, "type": "test_source",
+		"config": map[string]interface{}{"name": name, "type": "test_source", "interval": "50ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k", "value": 1.5}}}}
 }
 
 // 健康检查按配置的实例统计：没有被配置使用的插件类型不算"未运行"，
@@ -70,7 +69,7 @@ func TestInstanceStatuses(t *testing.T) {
 	// 格式错误、缺少名称、重名的条目不计入（Init 会拒绝格式错误的配置，这里启动后再加入）
 	adapters, _ := v.Get("southbound.adapters").([]interface{})
 	v.Set("southbound.adapters", append(adapters, "格式错误的条目",
-		map[string]interface{}{"type": "mock"}, mockAdapterCfg("mock_a")))
+		map[string]interface{}{"type": "test_source"}, mockAdapterCfg("mock_a")))
 
 	got := map[string]InstanceStatus{}
 	for _, s := range m.InstanceStatuses() {
@@ -78,9 +77,9 @@ func TestInstanceStatuses(t *testing.T) {
 	}
 	b := "builtin"
 	want := map[string]InstanceStatus{
-		"mock_a":         {Name: "mock_a", Type: "mock", Kind: "adapter", Mode: b, Enabled: true, Running: true},
-		"mock_b":         {Name: "mock_b", Type: "mock", Kind: "adapter", Mode: b, Enabled: true, Running: true},
-		"mock_off":       {Name: "mock_off", Type: "mock", Kind: "adapter", Mode: b},
+		"mock_a":         {Name: "mock_a", Type: "test_source", Kind: "adapter", Mode: b, Enabled: true, Running: true},
+		"mock_b":         {Name: "mock_b", Type: "test_source", Kind: "adapter", Mode: b, Enabled: true, Running: true},
+		"mock_off":       {Name: "mock_off", Type: "test_source", Kind: "adapter", Mode: b},
 		"unknown_type":   {Name: "unknown_type", Type: "no_such_adapter", Kind: "adapter", Mode: b, Enabled: true},
 		"fails_on_start": {Name: "fails_on_start", Type: "start_fail", Kind: "adapter", Mode: b, Enabled: true},
 		"console1":       {Name: "console1", Type: "console", Kind: "sink", Mode: b, Enabled: true, Running: true},
@@ -91,9 +90,16 @@ func TestInstanceStatuses(t *testing.T) {
 		t.Fatalf("实例列表 = %+v", got)
 	}
 	for name, w := range want {
-		if got[name] != w {
-			t.Errorf("%s = %+v, want %+v", name, got[name], w)
+		g := got[name]
+		// 只有运行中的实例有启动时间
+		if (g.StartedAt != nil) != w.Running {
+			t.Errorf("%s 启动时间 = %v, running = %v", name, g.StartedAt, w.Running)
 		}
+		g.StartedAt = nil
+		if g != w {
+			t.Errorf("%s = %+v, want %+v", name, g, w)
+		}
+		got[name] = g
 	}
 	// 只有启用或运行中的实例计入健康状态
 	for name, counted := range map[string]bool{"mock_a": true, "fails_on_start": true, "mock_off": false, "ext-sidecar": false} {
@@ -104,7 +110,7 @@ func TestInstanceStatuses(t *testing.T) {
 
 	// 实例配置是副本，修改不影响原配置
 	cfg, ok := m.InstanceConfig("mock_a")
-	if !ok || cfg["type"] != "mock" {
+	if !ok || cfg["type"] != "test_source" {
 		t.Fatalf("InstanceConfig = %v %v", cfg, ok)
 	}
 	cfg["config"].(map[string]interface{})["interval"] = "1h"

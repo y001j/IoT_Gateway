@@ -58,6 +58,7 @@ type PluginManager interface {
 	RunningInstances() (adapters, sinks map[string]string)
 	InstanceStatuses() []InstanceStatus
 	InstanceConfig(name string) (map[string]interface{}, bool)
+	CreateInstanceConfig(kind PluginType, name, typ string, cfg map[string]interface{}) error
 	ValidateInstanceConfig(name string, cfg map[string]interface{}) error
 	UpdateInstanceConfig(name string, cfg map[string]interface{}) (restarted bool, err error)
 }
@@ -71,6 +72,17 @@ type Manager struct {
 	mu       sync.Mutex
 	ctx      context.Context
 	dataChan chan model.Point
+
+	adapterCollectors       sync.Map
+	pointCatalogs           sync.Map
+	recent                  recentPoints
+	deviceStore             *DeviceStore
+	deviceStoreRequired     bool
+	commandEnvelopeRequired bool
+
+	simMu      sync.Mutex
+	simulators map[string]*simulatorRun
+	simClosed  bool
 
 	// 已初始化的适配器和连接器
 	adapters map[string]southbound.Adapter
@@ -92,7 +104,14 @@ type Manager struct {
 	flushInterval time.Duration
 	sinkQueueSize int
 
+	// NATS 写入命令订阅（gateway.commands.enabled）
+	cmdSub *nats.Subscription
+
+	// 实例名 -> 本次启动时间
+	startedAt sync.Map
+
 	// 管道统计
+	pipelineTick    atomic.Int64
 	pointsReceived  atomic.Uint64
 	natsPublishErrs atomic.Uint64
 
@@ -123,6 +142,7 @@ func NewManager(dir string, bus *nats.Conn, v *viper.Viper) *Manager {
 	}
 	channelSize := defaultPipelineChannelSize
 	if v != nil {
+		m.commandEnvelopeRequired = v.GetBool("gateway.commands.require_envelope")
 		if n := v.GetInt("gateway.pipeline.batch_size"); n > 0 {
 			m.batchSize = n
 		}
@@ -255,7 +275,7 @@ func (m *Manager) initSinks() error {
 		}
 
 		// 如果是NATS订阅器连接器，设置NATS连接
-		if sinkType == "nats_subscriber" {
+		if sinkType == northbound.LegacyNATSSubscriberType {
 			if natsAwareSink, ok := sink.(northbound.NATSAwareSink); ok {
 				natsAwareSink.SetNATSConnection(m.bus)
 				log.Info().Str("name", name).Msg("为NATS订阅器连接器设置NATS连接")
@@ -293,13 +313,14 @@ func (m *Manager) setupDataFlow(ctx context.Context) {
 			continue
 		}
 		m.attachSink(name, sink)
+		m.markStarted(name)
 		log.Info().Str("name", name).Msg("连接器启动成功")
 	}
 
 	// 启动所有适配器，连接到数据通道
 	for name, adapter := range m.adapters {
 		log.Info().Str("name", name).Msg("启动适配器")
-		if err := adapter.Start(ctx, m.dataChan); err != nil {
+		if err := m.startAdapter(ctx, name, adapter); err != nil {
 			log.Error().Err(err).Str("name", name).Msg("启动适配器失败")
 			failedAdapters = append(failedAdapters, name)
 			continue
@@ -327,9 +348,12 @@ func (m *Manager) setupDataFlow(ctx context.Context) {
 		Msg("数据流设置完成")
 }
 
+var pipelineEpoch = time.Now()
+
 // runPipeline 数据管道主循环：从适配器通道收集数据点，按批次分发。
 // 这个协程只负责组批、入队和发布到 NATS，不做任何阻塞的 Sink 写入。
 func (m *Manager) runPipeline(ctx context.Context) {
+	m.pipelineTick.Store(time.Since(pipelineEpoch).Nanoseconds())
 	batch := make([]model.Point, 0, m.batchSize)
 	ticker := time.NewTicker(m.flushInterval)
 	defer ticker.Stop()
@@ -339,7 +363,7 @@ func (m *Manager) runPipeline(ctx context.Context) {
 		if len(batch) == 0 {
 			return
 		}
-		m.dispatchBatch(batch)
+		totalBytes += m.dispatchBatch(batch)
 		if lm := metrics.GetLightweightMetrics(); lm != nil {
 			lm.UpdateDataMetrics(totalPoints, totalBytes, 0)
 		}
@@ -355,22 +379,28 @@ func (m *Manager) runPipeline(ctx context.Context) {
 		case point := <-m.dataChan:
 			m.pointsReceived.Add(1)
 			totalPoints++
-			// 粗略估算字节数（不做格式化，避免热路径分配）
-			totalBytes += int64(len(point.DeviceID) + len(point.Key) + 16)
 			batch = append(batch, point)
 			if len(batch) >= m.batchSize {
 				flush()
 			}
 		case <-ticker.C:
 			flush()
+			m.pipelineTick.Store(time.Since(pipelineEpoch).Nanoseconds())
 		}
 	}
 }
 
+// PipelineAlive 检查空闲时也持续更新的数据管道心跳。
+func (m *Manager) PipelineAlive() bool {
+	stamp := m.pipelineTick.Load()
+	return stamp != 0 && time.Since(pipelineEpoch)-time.Duration(stamp) <= max(10*time.Second, 4*m.flushInterval)
+}
+
 // dispatchBatch 把一批数据点分发给所有连接器，并发布到 NATS 供规则引擎消费。
-func (m *Manager) dispatchBatch(points []model.Point) {
+// 返回成功交给 NATS 客户端的消息体字节数。
+func (m *Manager) dispatchBatch(points []model.Point) int64 {
 	if len(points) == 0 {
-		return
+		return 0
 	}
 
 	m.dispMu.RLock()
@@ -380,8 +410,9 @@ func (m *Manager) dispatchBatch(points []model.Point) {
 	m.dispMu.RUnlock()
 
 	if m.bus == nil {
-		return
+		return 0
 	}
+	var publishedBytes int64
 	for i := range points {
 		data, err := json.Marshal(points[i])
 		if err != nil {
@@ -392,8 +423,11 @@ func (m *Manager) dispatchBatch(points []model.Point) {
 		if err := m.bus.Publish(model.DataSubject(points[i].DeviceID, points[i].Key), data); err != nil {
 			m.natsPublishErrs.Add(1)
 			log.Error().Err(err).Msg("发布数据点到NATS失败")
+			continue
 		}
+		publishedBytes += int64(len(data))
 	}
+	return publishedBytes
 }
 
 // SetStore 设置本地暂存服务（必须在 Start 之前调用）
@@ -587,7 +621,10 @@ func (m *Manager) GetPipelineStats() PipelineStats {
 
 func (m *Manager) Start(ctx context.Context) error {
 	log.Info().Msg("插件管理器开始启动")
+	m.simMu.Lock()
 	m.ctx = ctx // 保存上下文
+	m.simClosed = false
+	m.simMu.Unlock()
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		log.Error().Err(err).Msg("创建文件监听器失败")
@@ -605,6 +642,8 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.setupDataFlow(ctx)
 	log.Info().Msg("数据流设置完成")
 
+	m.startCommandResponder()
+
 	go m.loop(ctx)
 	log.Info().Msg("插件管理器启动完成")
 
@@ -612,6 +651,8 @@ func (m *Manager) Start(ctx context.Context) error {
 }
 
 func (m *Manager) Stop(ctx context.Context) error {
+	m.stopSimulators()
+	m.stopCommandResponder()
 	// 先停止分发器（会尽量把队列中的数据写完），再停止连接器
 	m.dispMu.Lock()
 	dispatchers := m.dispatchers
@@ -647,6 +688,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 		if err := adapter.Stop(); err != nil {
 			log.Error().Err(err).Str("name", name).Msg("停止适配器失败")
 		}
+		m.stopAdapterCollector(name)
 	}
 
 	// 关闭文件监听
@@ -988,7 +1030,7 @@ func (m *Manager) GetPlugin(name string) (*Meta, bool) {
 		return meta, true
 	}
 
-	// 配置文件中定义的实例（例如 name: mock1, type: mock）。StartPlugin/StopPlugin 按实例名工作，
+	// 配置文件中定义的实例（例如 name: plc1, type: modbus）。StartPlugin/StopPlugin 按实例名工作，
 	// 以前这里只按类型查注册表，实例的详情、配置、统计接口都返回"插件不存在"
 	for _, kind := range []PluginType{TypeAdapter, TypeSink} {
 		if cfg, found := m.findPluginConfigMap(name, string(kind)); found {
@@ -1075,7 +1117,7 @@ func (m *Manager) StartPlugin(name string) error {
 		return m.startExternalPlugin(name, meta)
 	}
 
-	// 配置文件中按名称定义的实例（例如 name: mock1, type: mock）。
+	// 配置文件中按名称定义的实例（例如 name: plc1, type: modbus）。
 	// 以前只把 name 当作类型去注册表里查，实例名与类型不同时停止后无法再启动，
 	// RestartPlugin（停止 + 启动）会把正在运行的实例停掉。
 	if _, found := m.findPluginConfigMap(name, string(TypeAdapter)); found {
@@ -1129,7 +1171,7 @@ func (m *Manager) startExternalPlugin(name string, meta *Meta) error {
 		if err := adapter.Init(configData); err != nil {
 			return fmt.Errorf("failed to init adapter '%s': %w", name, err)
 		}
-		if err := adapter.Start(m.ctx, m.dataChan); err != nil {
+		if err := m.startAdapter(m.ctx, name, adapter); err != nil {
 			return fmt.Errorf("failed to start adapter '%s': %w", name, err)
 		}
 		m.adapters[name] = adapter
@@ -1152,6 +1194,7 @@ func (m *Manager) startExternalPlugin(name string, meta *Meta) error {
 			return fmt.Errorf("failed to start sink '%s': %w", name, err)
 		}
 		m.sinks[name] = sink
+		m.markStarted(name)
 		m.attachSink(name, sink)
 		log.Info().Str("plugin_name", name).Msg("External sink plugin started successfully")
 	}
@@ -1188,7 +1231,7 @@ func (m *Manager) startBuiltinAdapter(name string) error {
 	if err := adapter.Init(configData); err != nil {
 		return fmt.Errorf("failed to init builtin adapter '%s': %w", name, err)
 	}
-	if err := adapter.Start(m.ctx, m.dataChan); err != nil {
+	if err := m.startAdapter(m.ctx, name, adapter); err != nil {
 		return fmt.Errorf("failed to start builtin adapter '%s': %w", name, err)
 	}
 
@@ -1246,6 +1289,7 @@ func (m *Manager) startBuiltinSink(name string) error {
 	}
 
 	m.sinks[name] = sink
+	m.markStarted(name)
 	m.attachSink(name, sink)
 	log.Info().Str("plugin_name", name).Msg("Builtin sink started successfully")
 
@@ -1309,6 +1353,10 @@ func (m *Manager) StopPlugin(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	return m.stopPluginLocked(name)
+}
+
+func (m *Manager) stopPluginLocked(name string) error {
 	log.Info().Str("plugin_name", name).Msg("Attempting to stop plugin")
 
 	// 检查是否是运行中的适配器
@@ -1317,6 +1365,7 @@ func (m *Manager) StopPlugin(name string) error {
 		if err := adapter.Stop(); err != nil {
 			log.Error().Err(err).Str("plugin_name", name).Msg("Failed to stop adapter cleanly, proceeding with cleanup")
 		}
+		m.stopAdapterCollector(name)
 		delete(m.adapters, name)
 
 		// 对于外部插件，需要卸载

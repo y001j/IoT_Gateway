@@ -6,7 +6,6 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/y001j/iot-gateway/internal/metrics"
@@ -33,6 +32,14 @@ type systemService struct {
 	configService     ConfigService
 	mainConfigPath    string              // 主配置文件路径
 	monitoringService *monitoring.Service // 监控服务
+	gatewayMetrics    *metrics.LightweightMetrics
+	healthProvider    func() (string, []models.Check) // 网关组件健康状态
+}
+
+// SetGatewayMetrics 注入网关的运行指标（数据速率、连接数等）。以前系统服务拿不到这些指标，
+// 系统状态中的连接数是写死的 15 / 1250
+func (s *systemService) SetGatewayMetrics(m *metrics.LightweightMetrics) {
+	s.gatewayMetrics = m
 }
 
 // NewSystemService 创建系统服务
@@ -70,152 +77,84 @@ func NewSystemServiceWithMainConfig(authConfig *models.AuthConfig, configService
 
 // GetStatus 获取系统状态
 func (s *systemService) GetStatus() (*models.SystemStatus, error) {
-	uptime := time.Since(s.startTime)
-
 	status := &models.SystemStatus{
-		Status:      "running",
-		Uptime:      uptime.String(),
-		Version:     "1.0.0",
-		StartTime:   s.startTime,
-		ActiveConns: 15,   // 这些需要从实际连接管理器获取
-		TotalConns:  1250, // 这些需要从实际连接管理器获取
+		Status:    "running",
+		Uptime:    time.Since(s.startTime).String(),
+		Version:   "1.0.0",
+		StartTime: s.startTime,
 	}
-
-	// 获取真实的系统指标
-	if s.monitoringService != nil && s.monitoringService.IsStarted() {
-		if metrics, err := s.monitoringService.GetSystemMetrics(); err == nil {
-			status.CPUUsage = metrics.CPUUsage
-			status.MemoryUsage = metrics.MemoryUsage
-			status.DiskUsage = metrics.DiskUsage
-			status.NetworkIn = utils.SaturatingInt64(metrics.NetworkInBytes)
-			status.NetworkOut = utils.SaturatingInt64(metrics.NetworkOutBytes)
-		} else {
-			// 如果获取指标失败，使用默认值
-			var m runtime.MemStats
-			runtime.ReadMemStats(&m)
-			status.CPUUsage = 0.0 // 无法获取时设为0
-			status.MemoryUsage = float64(m.Alloc) / float64(m.Sys) * 100
-			status.DiskUsage = 0.0
-			status.NetworkIn = 0
-			status.NetworkOut = 0
-		}
-	} else {
-		// 监控服务未启动，使用基础指标
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		status.CPUUsage = 0.0
-		status.MemoryUsage = float64(m.Alloc) / float64(m.Sys) * 100
-		status.DiskUsage = 0.0
-		status.NetworkIn = 0
-		status.NetworkOut = 0
+	m, err := s.GetMetrics()
+	if err != nil {
+		return status, nil
 	}
-
+	status.CPUUsage = m.CPUUsage
+	status.MemoryUsage = m.MemoryUsage
+	status.DiskUsage = m.DiskUsage
+	status.NetworkIn = m.NetworkInBytes
+	status.NetworkOut = m.NetworkOutBytes
+	status.ActiveConns = m.ActiveConnections
+	if lm := s.getLightweightMetrics(); lm != nil {
+		status.TotalConns = lm.ConnectionMetrics.TotalConnections
+	}
 	return status, nil
 }
 
-// GetMetrics 获取系统指标
+// GetMetrics 获取系统指标：CPU、内存、磁盘、网络来自系统采集器（整机，网络不含回环接口），
+// 数据速率、连接数来自网关运行指标。采集不到的项为 0（以前用 Go 堆的占用比例冒充"内存使用率"）
 func (s *systemService) GetMetrics() (*models.SystemMetrics, error) {
-	// 尝试获取轻量级指标
-	lightweightMetrics := s.getLightweightMetrics()
-	if lightweightMetrics != nil {
-		// 使用轻量级指标系统的真实数据，并结合监控服务的系统指标
-		metrics := &models.SystemMetrics{
-			Timestamp:           lightweightMetrics.LastUpdated,
-			DataPointsPerSecond: int(lightweightMetrics.DataMetrics.DataPointsPerSecond),
-			ActiveConnections:   lightweightMetrics.ConnectionMetrics.ActiveConnections,
-			ErrorRate:           lightweightMetrics.ErrorMetrics.ErrorRate,
-			ResponseTimeAvg:     lightweightMetrics.ConnectionMetrics.AverageResponseTimeMS,
-			MemoryUsage:         float64(lightweightMetrics.SystemMetrics.MemoryUsageBytes) / float64(lightweightMetrics.SystemMetrics.HeapSizeBytes) * 100,
-			CPUUsage:            lightweightMetrics.SystemMetrics.CPUUsagePercent,
-			NetworkInBytes:      lightweightMetrics.DataMetrics.TotalBytesProcessed,
-			NetworkOutBytes:     lightweightMetrics.DataMetrics.TotalBytesProcessed,
-			DiskUsage:           0.0, // 默认值，将从监控服务获取
-		}
-
-		// 尝试从监控服务获取更详细的系统指标
-		if s.monitoringService != nil && s.monitoringService.IsStarted() {
-			if sysMetrics, err := s.monitoringService.GetSystemMetrics(); err == nil {
-				// 使用监控服务的更准确的系统指标
-				metrics.CPUUsage = sysMetrics.CPUUsage
-				metrics.MemoryUsage = sysMetrics.MemoryUsage
-				metrics.DiskUsage = sysMetrics.DiskUsage
-				metrics.NetworkInBytes = utils.SaturatingInt64(sysMetrics.NetworkInBytes)
-				metrics.NetworkOutBytes = utils.SaturatingInt64(sysMetrics.NetworkOutBytes)
-			}
-		}
-
-		return metrics, nil
+	metrics := &models.SystemMetrics{Timestamp: time.Now()}
+	lm := s.getLightweightMetrics()
+	if lm != nil {
+		metrics.Timestamp = lm.LastUpdated
+		metrics.DataPointsPerSecond = int(lm.DataMetrics.DataPointsPerSecond)
+		metrics.ActiveConnections = lm.ConnectionMetrics.ActiveConnections
+		metrics.ErrorRate = lm.ErrorMetrics.ErrorRate
+		metrics.ResponseTimeAvg = lm.ConnectionMetrics.AverageResponseTimeMS
+		sm := lm.SystemMetrics
+		metrics.CPUUsage = sm.CPUUsagePercent
+		metrics.MemoryUsage = sm.SystemMemoryPercent
+		metrics.MemoryUsedBytes = sm.SystemMemoryUsedBytes
+		metrics.MemoryTotalBytes = sm.SystemMemoryTotalBytes
+		metrics.DiskUsage = sm.DiskUsagePercent
+		metrics.DiskUsedBytes = sm.DiskUsedBytes
+		metrics.DiskTotalBytes = sm.DiskTotalBytes
+		metrics.NetworkInBytes = sm.NetworkInBytes
+		metrics.NetworkOutBytes = sm.NetworkOutBytes
 	}
-
-	// 回退到使用监控服务
-	if s.monitoringService != nil && s.monitoringService.IsStarted() {
-		if sysMetrics, err := s.monitoringService.GetSystemMetrics(); err == nil {
-			return &models.SystemMetrics{
-				Timestamp:           sysMetrics.Timestamp,
-				DataPointsPerSecond: 0, // 这些需要从实际数据源获取
-				ActiveConnections:   0,
-				ErrorRate:           0.0,
-				ResponseTimeAvg:     0.0,
-				MemoryUsage:         sysMetrics.MemoryUsage,
-				CPUUsage:            sysMetrics.CPUUsage,
-				DiskUsage:           sysMetrics.DiskUsage,
-				NetworkInBytes:      utils.SaturatingInt64(sysMetrics.NetworkInBytes),
-				NetworkOutBytes:     utils.SaturatingInt64(sysMetrics.NetworkOutBytes),
-			}, nil
+	if lm == nil && s.monitoringService != nil && s.monitoringService.IsStarted() {
+		if sys, err := s.monitoringService.GetSystemMetrics(); err == nil {
+			metrics.Timestamp = sys.Timestamp
+			metrics.CPUUsage = sys.CPUUsage
+			metrics.MemoryUsage = sys.MemoryUsage
+			metrics.MemoryUsedBytes = utils.SaturatingInt64(sys.MemoryUsageBytes)
+			metrics.MemoryTotalBytes = utils.SaturatingInt64(sys.MemoryTotalBytes)
+			metrics.DiskUsage = sys.DiskUsage
+			metrics.DiskUsedBytes = utils.SaturatingInt64(sys.DiskUsageBytes)
+			metrics.DiskTotalBytes = utils.SaturatingInt64(sys.DiskTotalBytes)
+			metrics.NetworkInBytes = utils.SaturatingInt64(sys.NetworkInBytes)
+			metrics.NetworkOutBytes = utils.SaturatingInt64(sys.NetworkOutBytes)
 		}
 	}
-
-	// 最后回退到基础指标
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-
-	metrics := &models.SystemMetrics{
-		Timestamp:           time.Now(),
-		DataPointsPerSecond: 0,
-		ActiveConnections:   0,
-		ErrorRate:           0.0,
-		ResponseTimeAvg:     0.0,
-		MemoryUsage:         float64(m.Alloc) / float64(m.Sys) * 100,
-		CPUUsage:            0.0,
-		DiskUsage:           0.0,
-		NetworkInBytes:      0,
-		NetworkOutBytes:     0,
-	}
-
 	return metrics, nil
 }
 
-// GetHealth 获取健康检查
-func (s *systemService) GetHealth() (*models.HealthCheck, error) {
-	checks := []models.Check{
-		{
-			Name:     "database",
-			Status:   "healthy",
-			Message:  "Database connection is healthy",
-			Duration: "2ms",
-		},
-		{
-			Name:     "cache",
-			Status:   "healthy",
-			Message:  "Cache is responding",
-			Duration: "1ms",
-		},
-		{
-			Name:     "disk_space",
-			Status:   "healthy",
-			Message:  "Disk space is sufficient",
-			Duration: "0ms",
-		},
-	}
+// SetHealthProvider 注入网关组件健康状态的来源
+func (s *systemService) SetHealthProvider(fn func() (string, []models.Check)) {
+	s.healthProvider = fn
+}
 
+// GetHealth 返回网关组件的健康状态。以前固定返回数据库、缓存、磁盘三项"健康"，并没有做任何检查
+func (s *systemService) GetHealth() (*models.HealthCheck, error) {
 	health := &models.HealthCheck{
 		Service:   "iot-gateway-web",
-		Status:    "healthy",
+		Status:    "unknown",
 		Timestamp: time.Now(),
 		Version:   "1.0.0",
-		Checks:    checks,
+		Checks:    []models.Check{},
 	}
-
+	if s.healthProvider != nil {
+		health.Status, health.Checks = s.healthProvider()
+	}
 	return health, nil
 }
 
@@ -507,9 +446,10 @@ func (s *systemService) getDefaultConfig() *models.SystemConfig {
 
 // getLightweightMetrics 获取轻量级指标
 func (s *systemService) getLightweightMetrics() *metrics.LightweightMetrics {
-	// 由于系统服务无法直接访问Runtime实例，这里返回nil
-	// 在实际部署中，可以通过依赖注入或全局变量来获取指标
-	return nil
+	if s.gatewayMetrics == nil {
+		return nil
+	}
+	return s.gatewayMetrics.GetMetrics() // 加锁复制的快照
 }
 
 // GetMonitoringService 获取监控服务

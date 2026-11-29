@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/iot-gateway/internal/southbound"
 )
 
 func TestISPAdapterProxyEndToEnd(t *testing.T) {
@@ -98,6 +99,11 @@ func TestISPAdapterProxyEndToEnd(t *testing.T) {
 
 func TestISPAdapterProxyInitFailsWithoutSidecar(t *testing.T) {
 	p, _ := NewISPAdapterProxy("x", "127.0.0.1:1")
+	p.IncrementDataPoints()
+	local, err := ReadInstanceMetrics(p)
+	if m, ok := local.(southbound.AdapterMetrics); err != nil || !ok || m.DataPointsCollected != 1 {
+		t.Fatalf("未连接 sidecar 时仍应能读取本地统计: %+v, %v", local, err)
+	}
 	if err := p.Init(json.RawMessage(`{}`)); err == nil {
 		t.Fatalf("sidecar 不可达时 Init 应报错")
 	}

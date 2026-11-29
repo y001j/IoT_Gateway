@@ -1,5 +1,6 @@
+import { PageHeader } from '../components/layout/PageHeader';
 import React, { useState, useEffect, useRef } from 'react';
-import {
+import { Tooltip,
   Card,
   Row,
   Col,
@@ -18,6 +19,7 @@ import {
 } from 'antd';
 import {
   ReloadOutlined,
+  DownloadOutlined,
   SettingOutlined,
   SaveOutlined,
   PlusOutlined,
@@ -28,13 +30,31 @@ import {
 } from '@ant-design/icons';
 import { systemService } from '../services/systemService';
 import { lightweightMetricsService, type LightweightMetrics } from '../services/lightweightMetricsService';
-// import { useAuthStore } from '../store/authStore';
-import type { HealthCheck, HealthCheckItem, SystemConfig, SystemMetrics, SystemStatus } from '../types/system';
+import { useAuthStore } from '../store/authStore';
+import type { HealthCheck, SystemConfig, SystemMetrics, SystemStatus } from '../types/system';
+import { componentName, healthColor, healthText } from '../utils/health';
 
 const { Title } = Typography;
 
 const SystemPage: React.FC = () => {
   const { message } = App.useApp();
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin' || s.user?.role === 'administrator');
+  const [exporting, setExporting] = useState(false);
+  const exportDiagnostics = async () => {
+    setExporting(true);
+    try {
+      const url = URL.createObjectURL(await systemService.downloadDiagnostics());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'maien-diagnostics.json';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      message.error('导出诊断失败');
+    } finally {
+      setExporting(false);
+    }
+  };
   const [loading, setLoading] = useState(false);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
@@ -296,7 +316,7 @@ const SystemPage: React.FC = () => {
       children: (
         <div>
           <Row gutter={[16, 16]}>
-            <Col span={8}>
+            <Col xs={24} md={8}>
               <Card title="基本信息" size="small">
                 {systemStatus && (
                   <div>
@@ -308,12 +328,12 @@ const SystemPage: React.FC = () => {
                 )}
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={24} md={8}>
               <Card title="资源使用" size="small">
                 {lightweightMetrics ? (
                   <div>
                     <p><strong>CPU使用率:</strong> {lightweightMetrics.system.cpu_usage_percent.toFixed(1)}%</p>
-                    <p><strong>内存使用:</strong> {lightweightMetricsService.formatBytes(lightweightMetrics.system.memory_usage_bytes)}</p>
+                    <p><strong>网关进程内存:</strong> {lightweightMetricsService.formatBytes(lightweightMetrics.system.memory_usage_bytes)}</p>
                     <p><strong>磁盘使用率:</strong> {lightweightMetrics.system.disk_usage_percent.toFixed(1)}%</p>
                     <p><strong>数据吞吐:</strong> {lightweightMetrics.data.data_points_per_second.toFixed(2)} 点/秒</p>
                   </div>
@@ -331,12 +351,11 @@ const SystemPage: React.FC = () => {
                 )}
               </Card>
             </Col>
-            <Col span={8}>
-              <Card title="连接状态" size="small">
+            <Col xs={24} md={8}>
+              <Card title="实例与网络" size="small">
                 {systemStatus && (
                   <div>
-                    <p><strong>活跃连接:</strong> {systemStatus.active_connections || 0}</p>
-                    <p><strong>总连接数:</strong> {systemStatus.total_connections || 0}</p>
+                    <p><strong>运行中实例:</strong> {systemStatus.active_connections || 0}</p>
                     <p><strong>网络接收:</strong> {formatFileSize(systemStatus.network_in || 0)}</p>
                     <p><strong>网络发送:</strong> {formatFileSize(systemStatus.network_out || 0)}</p>
                   </div>
@@ -352,7 +371,7 @@ const SystemPage: React.FC = () => {
                 <Card title="系统健康检查" size="small">
                   <div style={{ marginBottom: 16 }}>
                     <p><strong>服务:</strong> {systemHealth.service}</p>
-                    <p><strong>整体状态:</strong> <Tag color={getStatusColor(systemHealth.status)}>{systemHealth.status}</Tag></p>
+                    <p><strong>整体状态:</strong> <Tag color={healthColor(systemHealth.status)}>{healthText(systemHealth.status)}</Tag></p>
                     <p><strong>检查时间:</strong> {new Date(systemHealth.timestamp).toLocaleString()}</p>
                     <p><strong>版本:</strong> {systemHealth.version}</p>
                   </div>
@@ -360,14 +379,12 @@ const SystemPage: React.FC = () => {
                   <div>
                     <strong>健康检查项:</strong>
                     <div style={{ marginTop: 8 }}>
-                      {systemHealth.checks?.map((check: HealthCheckItem & { duration?: string }, index: number) => (
-                        <Tag 
-                          key={index} 
-                          color={getStatusColor(check.status)}
-                          style={{ marginBottom: 4 }}
-                        >
-                          {check.name}: {check.status} ({check.duration})
-                        </Tag>
+                      {systemHealth.checks?.map((check) => (
+                        <Tooltip key={check.name} title={check.message}>
+                          <Tag color={healthColor(check.status)} style={{ marginBottom: 4 }}>
+                            {componentName(check.name)}: {healthText(check.status)}
+                          </Tag>
+                        </Tooltip>
                       ))}
                     </div>
                   </div>
@@ -379,17 +396,16 @@ const SystemPage: React.FC = () => {
           {/* 轻量级指标显示 */}
           {lightweightMetrics && (
             <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Card title="性能指标" size="small">
                   <div>
                     <p><strong>数据处理:</strong> {lightweightMetrics.data.data_points_per_second || 0} 点/秒</p>
                     <p><strong>总数据点:</strong> {lightweightMetrics.data.total_data_points || 0}</p>
-                    <p><strong>平均延迟:</strong> {lightweightMetrics.data.average_latency_ms || 0} ms</p>
                     <p><strong>队列长度:</strong> {lightweightMetrics.data.data_queue_length || 0}</p>
                   </div>
                 </Card>
               </Col>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Card title="规则引擎" size="small">
                   <div>
                     <p><strong>状态:</strong> <Tag color={getStatusColor(lightweightMetrics.rules.rule_engine_status)}>{lightweightMetrics.rules.rule_engine_status}</Tag></p>
@@ -431,13 +447,13 @@ const SystemPage: React.FC = () => {
                         ℹ️ 网关配置来自配置文件，只能查看，不能修改。如需修改请编辑配置文件并重启服务。
                       </div>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>网关ID</div>
                             <Input value={systemConfig?.gateway?.id || '-'} readOnly />
                           </div>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>HTTP端口</div>
                             <Input value={systemConfig?.gateway?.http_port || '-'} readOnly />
@@ -445,13 +461,13 @@ const SystemPage: React.FC = () => {
                         </Col>
                       </Row>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>日志级别</div>
                             <Input value={systemConfig?.gateway?.log_level || '-'} readOnly />
                           </div>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>NATS连接地址</div>
                             <Input value={systemConfig?.gateway?.nats_url || '-'} readOnly />
@@ -459,13 +475,13 @@ const SystemPage: React.FC = () => {
                         </Col>
                       </Row>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>插件目录</div>
                             <Input value={systemConfig?.gateway?.plugins_dir || '-'} readOnly />
                           </div>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>指标端口</div>
                             <Input value={systemConfig?.gateway?.metrics?.port || '-'} readOnly />
@@ -473,7 +489,7 @@ const SystemPage: React.FC = () => {
                         </Col>
                       </Row>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <div style={{ marginBottom: 16 }}>
                             <div style={{ marginBottom: 4, fontWeight: 500 }}>启用指标</div>
                             <Tag color={systemConfig?.gateway?.metrics?.enabled ? 'green' : 'red'}>
@@ -493,36 +509,36 @@ const SystemPage: React.FC = () => {
                     <div>
                       <Card title="NATS服务器配置" size="small" style={{ marginBottom: 16 }}>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="启用NATS" name={['nats', 'enabled']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="内嵌模式" name={['nats', 'embedded']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
                           </Col>
                         </Row>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="主机地址" name={['nats', 'host']}>
                               <Input placeholder="localhost" />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="端口" name={['nats', 'port']}>
                               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
                             </Form.Item>
                           </Col>
                         </Row>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="集群端口" name={['nats', 'cluster_port']}>
                               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="监控端口" name={['nats', 'monitor_port']}>
                               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
                             </Form.Item>
@@ -532,24 +548,24 @@ const SystemPage: React.FC = () => {
                       
                       <Card title="JetStream配置" size="small" style={{ marginBottom: 16 }}>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="启用JetStream" name={['nats', 'jetstream', 'enabled']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="存储目录" name={['nats', 'jetstream', 'store_dir']}>
                               <Input placeholder="./data/jetstream" />
                             </Form.Item>
                           </Col>
                         </Row>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="最大内存(字节)" name={['nats', 'jetstream', 'max_memory']}>
                               <InputNumber min={0} style={{ width: '100%' }} />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="最大文件大小(字节)" name={['nats', 'jetstream', 'max_file']}>
                               <InputNumber min={0} style={{ width: '100%' }} />
                             </Form.Item>
@@ -566,31 +582,31 @@ const SystemPage: React.FC = () => {
                   children: (
                     <Card title="SQLite数据库配置" size="small">
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <Form.Item label="数据库路径" name={['database', 'sqlite', 'path']}>
                             <Input placeholder="./data/iot-gateway.db" />
                           </Form.Item>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <Form.Item label="最大连接数" name={['database', 'sqlite', 'max_open_conns']}>
                             <InputNumber min={1} max={100} style={{ width: '100%' }} />
                           </Form.Item>
                         </Col>
                       </Row>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <Form.Item label="最大空闲连接数" name={['database', 'sqlite', 'max_idle_conns']}>
                             <InputNumber min={1} max={50} style={{ width: '100%' }} />
                           </Form.Item>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <Form.Item label="连接最大生存时间" name={['database', 'sqlite', 'conn_max_lifetime']}>
                             <Input placeholder="5m" />
                           </Form.Item>
                         </Col>
                       </Row>
                       <Row gutter={16}>
-                        <Col span={12}>
+                        <Col xs={24} sm={12}>
                           <Form.Item label="连接最大空闲时间" name={['database', 'sqlite', 'conn_max_idle_time']}>
                             <Input placeholder="1m" />
                           </Form.Item>
@@ -607,24 +623,24 @@ const SystemPage: React.FC = () => {
                     <div>
                       <Card title="HTTPS配置" size="small" style={{ marginBottom: 16 }}>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="启用HTTPS" name={['security', 'https', 'enabled']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="重定向HTTP" name={['security', 'https', 'redirect_http']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
                           </Col>
                         </Row>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="证书文件" name={['security', 'https', 'cert_file']}>
                               <Input placeholder="./certs/server.crt" />
                             </Form.Item>
                           </Col>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="私钥文件" name={['security', 'https', 'key_file']}>
                               <Input placeholder="./certs/server.key" />
                             </Form.Item>
@@ -634,7 +650,7 @@ const SystemPage: React.FC = () => {
                       
                       <Card title="API密钥管理" size="small" style={{ marginBottom: 16 }}>
                         <Row gutter={16}>
-                          <Col span={12}>
+                          <Col xs={24} sm={12}>
                             <Form.Item label="启用API密钥" name={['security', 'api_keys', 'enabled']} valuePropName="checked">
                               <Switch />
                             </Form.Item>
@@ -697,18 +713,15 @@ const SystemPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '20px' }}>
-      <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Title level={2}>系统管理</Title>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={loading}>
-            刷新
-          </Button>
-          <Button danger icon={<SettingOutlined />} onClick={handleRestart}>
-            重启系统
-          </Button>
-        </Space>
-      </div>
+    <div>
+      <PageHeader title="系统设置" description="查看服务状态并管理网关配置"
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={loading}>刷新</Button>
+            {isAdmin && <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportDiagnostics()}>导出诊断</Button>}
+            <Button danger icon={<SettingOutlined />} onClick={handleRestart}>重启系统</Button>
+          </>
+        } />
 
       <Tabs
         activeKey={activeTab}

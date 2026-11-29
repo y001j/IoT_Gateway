@@ -7,7 +7,7 @@ type Plugin struct {
 	BaseModel
 	Name        string                 `json:"name"`
 	Type        string                 `json:"type"`                  // adapter, sink
-	PluginType  string                 `json:"plugin_type,omitempty"` // 插件类型，例如 mock、websocket
+	PluginType  string                 `json:"plugin_type,omitempty"` // 插件类型，例如 modbus、websocket
 	Mode        string                 `json:"mode,omitempty"`        // builtin 或外部插件的运行方式
 	Version     string                 `json:"version"`
 	Status      string                 `json:"status"` // running, stopped, error
@@ -66,6 +66,14 @@ type PluginStats struct {
 	MemoryUsage     int64     `json:"memory_usage"`
 	CPUUsage        float64   `json:"cpu_usage"`
 	LastUpdate      time.Time `json:"last_update"`
+}
+
+// PluginInstanceCreateRequest 定义待保存的内置插件实例。
+type PluginInstanceCreateRequest struct {
+	Kind     string                 `json:"kind" binding:"required,oneof=adapter sink"`
+	Name     string                 `json:"name" binding:"required"`
+	Type     string                 `json:"type" binding:"required"`
+	Settings map[string]interface{} `json:"settings" binding:"required"`
 }
 
 // PluginConfigRequest 插件配置请求

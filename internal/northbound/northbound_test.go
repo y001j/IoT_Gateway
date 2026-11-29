@@ -134,7 +134,7 @@ func TestBaseSinkConfigAndStats(t *testing.T) {
 	}
 
 	// SafePublishBatch 成功和失败分别更新统计
-	if err := b.SafePublishBatch(points, func([]model.Point) error { return nil }, time.Now()); err != nil {
+	if err := b.SafePublishBatch(points, func([]model.Point) error { return nil }, time.Now().Add(-time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.SafePublishBatch(points, func([]model.Point) error { return errors.New("boom") }, time.Now()); err == nil {
@@ -142,6 +142,14 @@ func TestBaseSinkConfigAndStats(t *testing.T) {
 	}
 	if b.GetLastError() == nil || b.GetLastError().Error() != "boom" {
 		t.Fatalf("GetLastError = %v", b.GetLastError())
+	}
+	rawMetrics, err := b.GetMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := rawMetrics.(SinkMetrics)
+	if metrics.MessagesPublished != 1 || metrics.ErrorsCount != 1 || metrics.AverageResponseTime <= 0 {
+		t.Fatalf("发布统计错误: %+v", metrics)
 	}
 	// 含 % 的错误信息不能被当作格式串（回归 go vet 问题）
 	b.SetLastError(errors.New("100% full"))

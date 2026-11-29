@@ -48,6 +48,66 @@ type exprCacheEntry struct {
 	err  error
 }
 
+// preparedExpr 预处理（单引号、tags 访问、数组字面量）并解析后的表达式，按原始表达式缓存。
+// 以前每次求值都要重新预处理（逐字符拼接字符串、多次正则替换），占单次求值约 80% 的内存分配
+type preparedExpr struct {
+	expr ast.Expr
+	err  error
+	// simpleIdents 表达式只由字面量、运算符和这些标识符组成（没有函数调用、字段或下标访问）时不为 nil，
+	// 求值时只需准备这些变量；否则为 nil，需要准备全部变量
+	simpleIdents []string
+}
+
+var (
+	preparedCache      sync.Map // 原始表达式 -> *preparedExpr
+	preparedCacheCount int64
+)
+
+func (e *ExpressionEngine) prepareExpr(expression string) *preparedExpr {
+	if v, ok := preparedCache.Load(expression); ok {
+		return v.(*preparedExpr)
+	}
+	processed := e.preprocessArrayLiterals(e.preprocessTagsAccess(e.normalizeSingleQuotes(expression)))
+	p := &preparedExpr{}
+	p.expr, p.err = parseExprCached(processed)
+	if p.err == nil {
+		p.simpleIdents = simpleIdentifiers(p.expr)
+	}
+	if atomic.LoadInt64(&preparedCacheCount) < maxExprCacheEntries {
+		if _, loaded := preparedCache.LoadOrStore(expression, p); !loaded {
+			atomic.AddInt64(&preparedCacheCount, 1)
+		}
+	}
+	return p
+}
+
+// simpleIdentifiers 收集表达式中的标识符；含有函数调用、字段访问、下标等节点时返回 nil
+func simpleIdentifiers(expr ast.Expr) []string {
+	idents := []string{}
+	simple := true
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if !simple {
+			return false
+		}
+		switch x := n.(type) {
+		case nil:
+		case *ast.Ident:
+			if x.Name != "true" && x.Name != "false" {
+				idents = append(idents, x.Name)
+			}
+		case *ast.BasicLit, *ast.BinaryExpr, *ast.UnaryExpr, *ast.ParenExpr:
+		default:
+			simple = false
+			return false
+		}
+		return true
+	})
+	if !simple {
+		return nil
+	}
+	return idents
+}
+
 func parseExprCached(src string) (ast.Expr, error) {
 	if v, ok := exprCache.Load(src); ok {
 		e := v.(exprCacheEntry)
@@ -100,11 +160,19 @@ func NewExpressionEngine() *ExpressionEngine {
 
 // Evaluate 评估表达式
 func (e *ExpressionEngine) Evaluate(expression string, point model.Point) (interface{}, error) {
-	// 设置当前数据点的变量
-	e.setPointVariables(point)
+	prepared := e.prepareExpr(expression)
+
+	// 设置当前数据点的变量：简单表达式只准备基础字段（不够时再准备全部），其余准备全部变量
+	if prepared.simpleIdents == nil || !e.setBasicPointVariables(point, prepared.simpleIdents) {
+		e.setPointVariables(point)
+	}
 
 	// 尝试使用Go表达式解析器（安全的表达式子集）
-	result, goErr := e.evaluateGoExpression(expression)
+	var result interface{}
+	goErr := prepared.err
+	if goErr == nil {
+		result, goErr = e.evaluateASTNode(prepared.expr)
+	}
 	if goErr == nil {
 		return result, nil
 	}
@@ -117,6 +185,18 @@ func (e *ExpressionEngine) Evaluate(expression string, point model.Point) (inter
 	// 只有在不是语法错误时才回退到自定义表达式解析器
 	result, customErr := e.evaluateCustomExpression(expression)
 	return result, customErr
+}
+
+// ValidateExpressionSyntax 用求值时相同的预处理和解析检查表达式语法。
+// 以前校验只检查非空，例如 "type == 'array'"（type 是 Go 关键字）能保存，求值时每次都报语法错误
+func ValidateExpressionSyntax(expression string) error {
+	e := AcquireExpressionEngine()
+	defer ReleaseExpressionEngine(e)
+	prepared := e.prepareExpr(expression)
+	if prepared.err != nil && e.isSyntaxError(prepared.err) {
+		return fmt.Errorf("表达式语法错误: %v", prepared.err)
+	}
+	return nil
 }
 
 // isSyntaxError 判断是否为语法错误
@@ -145,6 +225,32 @@ func (e *ExpressionEngine) isSyntaxError(err error) bool {
 	}
 
 	return false
+}
+
+// basicPointVariables 不需要计算的基础变量
+var basicPointVariables = map[string]bool{"device_id": true, "key": true, "value": true, "type": true, "timestamp": true, "quality": true, "num_value": true, "nil": true}
+
+// setBasicPointVariables 只设置基础变量；表达式用到其他变量时返回 false（调用方改为设置全部变量）
+func (e *ExpressionEngine) setBasicPointVariables(point model.Point, idents []string) bool {
+	for _, name := range idents {
+		if !basicPointVariables[name] {
+			return false
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	clear(e.variables)
+	e.variables["device_id"] = point.DeviceID
+	e.variables["key"] = point.Key
+	e.variables["value"] = point.Value
+	e.variables["type"] = string(point.Type)
+	e.variables["timestamp"] = point.Timestamp
+	e.variables["quality"] = point.Quality
+	if numValue, ok := toFloat64(point.Value); ok {
+		e.variables["num_value"] = numValue
+	}
+	e.variables["nil"] = nil
+	return true
 }
 
 // setPointVariables 设置数据点变量
@@ -581,26 +687,6 @@ func (e *ExpressionEngine) normalizeSingleQuotes(expression string) string {
 	}
 
 	return result
-}
-
-// evaluateGoExpression 使用Go解析器评估安全表达式
-func (e *ExpressionEngine) evaluateGoExpression(expression string) (interface{}, error) {
-	// 预处理：将单引号字符串转换为双引号字符串
-	normalizedExpr := e.normalizeSingleQuotes(expression)
-
-	// 预处理：处理标签访问语法
-	tagsProcessedExpr := e.preprocessTagsAccess(normalizedExpr)
-
-	// 预处理：处理数组字面量
-	processedExpr := e.preprocessArrayLiterals(tagsProcessedExpr)
-
-	// 仅支持安全的表达式类型，不允许复杂语句。解析结果按表达式字符串缓存。
-	expr, err := parseExprCached(processedExpr)
-	if err != nil {
-		return nil, err
-	}
-
-	return e.evaluateASTNode(expr)
 }
 
 // evaluateASTNode 评估AST节点

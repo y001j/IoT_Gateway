@@ -4,7 +4,6 @@ import {
   Row,
   Col,
   Typography,
-  Spin,
   Tag,
   Button,
   Space,
@@ -27,21 +26,20 @@ import {
   DashboardOutlined,
   DatabaseOutlined,
   LineChartOutlined,
-  BugOutlined,
-  FireOutlined
 } from '@ant-design/icons';
-import { useAuthStore } from '../store/authStore';
 import { pluginService } from '../services/pluginService';
 import { alertService } from '../services/alertService';
 import { SystemMonitorChart } from '../components/charts/SystemMonitorChart';
 import { IoTDataChart } from '../components/charts/IoTDataChart';
 import { useRealTimeData } from '../hooks/useRealTimeData';
 import { lightweightMetricsService, type LightweightMetrics } from '../services/lightweightMetricsService';
+import { clampPercent, formatUpdatedAt, resourceUsage, percentFormat } from '../utils/systemMetrics';
 import type { Plugin } from '../types/plugin';
 import type { Alert } from '../types/alert';
-import { authService } from '../services/authService';
+import { Link } from 'react-router-dom';
+import { PageHeader } from '../components/layout/PageHeader';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface SystemStats {
   uptime: string;
@@ -55,7 +53,6 @@ interface SystemStats {
 
 const Dashboard: React.FC = () => {
   
-  const { user } = useAuthStore();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [stats, setStats] = useState<SystemStats>({
     uptime: '0h 0m',
@@ -68,7 +65,6 @@ const Dashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [recentAlerts, setRecentAlerts] = useState<Alert[]>([]);
   const [metricsData, setMetricsData] = useState<LightweightMetrics | null>(null);
-  const [metricsLoading, setMetricsLoading] = useState(true);
   
   // 防抖和缓存相关
   const metricsIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -88,13 +84,8 @@ const Dashboard: React.FC = () => {
     }
   }, []);
 
-  // 获取轻量级指标数据 - 优化版本，避免频繁loading状态切换
-  const fetchLightweightMetrics = useCallback(async (showLoading: boolean = false) => {
+  const fetchLightweightMetrics = useCallback(async () => {
     try {
-      if (showLoading) {
-        setMetricsLoading(true);
-      }
-      
       const data = await lightweightMetricsService.getLightweightMetrics();
       
       // 检查数据是否真的有变化，避免无意义的状态更新
@@ -109,10 +100,6 @@ const Dashboard: React.FC = () => {
       }
     } catch (error) {
       console.error('❌ Dashboard获取轻量级指标失败:', error);
-    } finally {
-      if (showLoading) {
-        setMetricsLoading(false);
-      }
     }
   }, []);
 
@@ -186,7 +173,7 @@ const Dashboard: React.FC = () => {
         loaders.fetchPlugins(),
         loaders.fetchStats(),
         loaders.fetchAlerts(),
-        loaders.fetchLightweightMetrics(true) // 第一次显示loading
+        loaders.fetchLightweightMetrics()
       ]);
       setLoading(false);
     };
@@ -210,7 +197,7 @@ const Dashboard: React.FC = () => {
 
     // 创建新的定时器，但不显示loading状态
     metricsIntervalRef.current = setInterval(() => {
-      fetchLightweightMetrics(false); // 后续更新不显示loading
+      fetchLightweightMetrics();
     }, 8000); // 增加到8秒，减少更新频率
 
     return () => {
@@ -251,7 +238,7 @@ const Dashboard: React.FC = () => {
       fetchPlugins(), 
       fetchStats(), 
       fetchAlerts(),
-      fetchLightweightMetrics(true) // 手动刷新时显示loading
+      fetchLightweightMetrics()
     ]);
     if (!isConnected) {
       await reconnect();
@@ -273,35 +260,6 @@ const Dashboard: React.FC = () => {
     reconnect();
   }, [reconnect]);
 
-  const clearAuthAndReload = () => {
-    const { logout } = useAuthStore.getState();
-    logout();
-    window.location.reload();
-  };
-
-  // 手动刷新认证token
-  const refreshAuth = async () => {
-    try {
-      const newToken = await authService.refreshToken();
-      
-      // 更新WebSocket服务的token
-      const { webSocketService } = await import('../services/websocketService');
-      webSocketService.setToken(newToken);
-      
-      // 如果WebSocket未连接，尝试重连
-      if (!isConnected) {
-        reconnect();
-      }
-      
-      // 重新加载数据
-      await refreshData();
-    } catch (error) {
-      console.error('❌ 刷新认证token失败:', error);
-      // 如果刷新失败，清除认证状态
-      clearAuthAndReload();
-    }
-  };
-
   // 在组件加载时测试连接
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -320,21 +278,26 @@ const Dashboard: React.FC = () => {
     return {
       uptime: lightweightMetricsService.formatUptime(metricsData.system.uptime_seconds),
       activeAdapters: `${metricsData.gateway.running_adapters}/${metricsData.gateway.total_adapters}`,
+      activeSinks: `${metricsData.gateway.running_sinks}/${metricsData.gateway.total_sinks}`,
       dataPointsPerSecond: metricsData.data.data_points_per_second.toFixed(1),
       rulesEnabled: `${metricsData.rules.enabled_rules}/${metricsData.rules.total_rules}`,
       rulesMatched: lightweightMetricsService.formatNumber(metricsData.rules.rules_matched),
       actionsExecuted: lightweightMetricsService.formatNumber(metricsData.rules.actions_executed),
       successRate: metricsData.rules.actions_executed > 0 
         ? `${((metricsData.rules.actions_succeeded / metricsData.rules.actions_executed) * 100).toFixed(1)}%`
-        : '0%',
-      cpuUsage: metricsData.system.cpu_usage_percent,
-      memoryUsagePercent: Math.round((metricsData.system.memory_usage_bytes / 1024 / 1024 / 1024) * 10),
-      hasActionsFailed: metricsData.rules.actions_failed > 0
+        : '—',
+      // 以前内存使用率用"进程堆内存字节数 / 1GB × 10"计算（几乎总是 0），现在用整机内存使用率
+      resources: resourceUsage(metricsData.system),
+      updatedAt: formatUpdatedAt(metricsData.last_updated),
     };
   }, [metricsData]);
 
   // 缓存当前时间字符串，避免每秒都重新计算
-  const currentTime = useMemo(() => new Date().toLocaleTimeString(), []);
+  // 资源数据：/metrics 优先，WebSocket 推送的系统状态作为备选；百分比和颜色阈值使用同一份数据
+  const cpuPercent = formattedMetrics?.resources ? formattedMetrics.resources.cpu : clampPercent(stats.cpuUsage);
+  const memoryPercent = formattedMetrics?.resources ? formattedMetrics.resources.memory : clampPercent(stats.memoryUsage);
+  // "最后更新"是数据实际刷新的时间（以前是页面首次渲染的时间，之后不再变化）
+  const currentTime = formattedMetrics?.updatedAt ?? '-';
 
   const tabItems = useMemo(() => [
     {
@@ -347,99 +310,52 @@ const Dashboard: React.FC = () => {
       ),
       children: (
         <Row gutter={[12, 12]}>
-          {/* 系统统计卡片 - 紧凑布局 */}
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="系统运行时间"
-                value={formattedMetrics?.uptime || stats.uptime}
-                prefix={<ThunderboltOutlined />}
-                valueStyle={{ color: '#52c41a', fontSize: '16px' }}
-              />
-            </Card>
+          <Col span={24}>
+            <section className="gateway-flow" aria-label="网关数据路径">
+              <div className="gateway-flow-heading">
+                <div>
+                  <h2>网关数据路径</h2>
+                  <p>从设备采集到数据输出</p>
+                </div>
+                <div className="gateway-throughput">
+                  <strong>{formattedMetrics?.dataPointsPerSecond ?? '—'}</strong>
+                  <span>数据点 / 秒</span>
+                </div>
+              </div>
+              <div className="gateway-flow-steps">
+                <Link to="/plugins">
+                  <DatabaseOutlined />
+                  <span>采集适配器</span>
+                  <strong>{formattedMetrics?.activeAdapters ?? '—'}</strong>
+                </Link>
+                <Link to="/rules">
+                  <ThunderboltOutlined />
+                  <span>启用规则</span>
+                  <strong>{formattedMetrics?.rulesEnabled ?? '—'}</strong>
+                </Link>
+                <Link to="/monitoring">
+                  <ApiOutlined />
+                  <span>运行中连接器</span>
+                  <strong>{formattedMetrics?.activeSinks ?? '—'}</strong>
+                </Link>
+              </div>
+            </section>
           </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="活跃适配器"
-                value={formattedMetrics?.activeAdapters || stats.activeDevices}
-                prefix={<DatabaseOutlined />}
-                valueStyle={{ color: '#1890ff', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="数据点/秒"
-                value={formattedMetrics?.dataPointsPerSecond || stats.dataPoints}
-                prefix={<LineChartOutlined />}
-                valueStyle={{ color: '#722ed1', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small">
-              <Statistic
-                title="连接状态"
-                value={isConnected ? "已连接" : "断开"}
-                prefix={<ApiOutlined />}
-                valueStyle={{ color: isConnected ? '#52c41a' : '#f5222d', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-
-          {/* 规则引擎统计卡片 - 紧凑布局 */}
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="启用规则"
-                value={formattedMetrics?.rulesEnabled || '0/0'}
-                prefix={<FireOutlined />}
-                valueStyle={{ color: '#fa8c16', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="规则匹配次数"
-                value={formattedMetrics?.rulesMatched || '0'}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="动作执行次数"
-                value={formattedMetrics?.actionsExecuted || '0'}
-                prefix={<ThunderboltOutlined />}
-                valueStyle={{ color: '#722ed1', fontSize: '16px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4} xl={3}>
-            <Card size="small" loading={metricsLoading}>
-              <Statistic
-                title="执行成功率"
-                value={formattedMetrics?.successRate || '0%'}
-                prefix={<BugOutlined />}
-                valueStyle={{ 
-                  color: formattedMetrics?.hasActionsFailed ? '#f5222d' : '#52c41a',
-                  fontSize: '16px'
-                }}
-              />
-            </Card>
+          <Col span={24}>
+            <div className="gateway-summary">
+              <Statistic title="网关运行时间" value={formattedMetrics?.uptime ?? '—'} />
+              <Statistic title="规则匹配次数" value={formattedMetrics?.rulesMatched ?? '—'} />
+              <Statistic title="动作执行次数" value={formattedMetrics?.actionsExecuted ?? '—'} />
+              <Statistic title="动作成功率" value={formattedMetrics?.successRate ?? '—'} />
+            </div>
           </Col>
 
           {/* 系统资源使用 - 紧凑布局 */}
-          <Col xs={24} xl={12}>
-            <Card 
+          <Col xs={24} lg={12}>
+            <Card className="dashboard-panel"
               title="系统资源" 
               size="small"
-              extra={<Button size="small" icon={<ReloadOutlined />} onClick={refreshData} loading={loading} />}
+              extra={<Text type="secondary">{currentTime === '-' ? '' : `更新于 ${currentTime}`}</Text>}
             >
               <Row gutter={[8, 8]}>
                 <Col xs={24} sm={12}>
@@ -447,9 +363,10 @@ const Dashboard: React.FC = () => {
                     <Text style={{ fontSize: '12px' }}>CPU 使用率</Text>
                     <Progress
                       size="small"
-                      percent={Math.round(formattedMetrics?.cpuUsage || stats.cpuUsage)}
-                      status={stats.cpuUsage > 80 ? 'exception' : 'active'}
-                      strokeColor={stats.cpuUsage > 80 ? '#f5222d' : '#1890ff'}
+                      percent={Math.round(cpuPercent)}
+                      status={cpuPercent > 80 ? 'exception' : 'active'}
+                      format={percentFormat}
+                      strokeColor={cpuPercent > 80 ? '#f5222d' : '#1890ff'}
                       showInfo={true}
                     />
                   </div>
@@ -459,40 +376,24 @@ const Dashboard: React.FC = () => {
                     <Text style={{ fontSize: '12px' }}>内存使用率</Text>
                     <Progress
                       size="small"
-                      percent={formattedMetrics?.memoryUsagePercent || Math.round(stats.memoryUsage)}
-                      status={stats.memoryUsage > 85 ? 'exception' : 'active'}
-                      strokeColor={stats.memoryUsage > 85 ? '#f5222d' : '#52c41a'}
+                      percent={Math.round(memoryPercent)}
+                      status={memoryPercent > 85 ? 'exception' : 'active'}
+                      format={percentFormat}
+                      strokeColor={memoryPercent > 85 ? '#f5222d' : '#52c41a'}
                       showInfo={true}
                     />
                   </div>
-                </Col>
-                <Col xs={12} sm={6}>
-                  <Statistic
-                    title="连接状态"
-                    value={connectionState}
-                    valueStyle={{ 
-                      fontSize: '12px',
-                      color: isConnected ? '#52c41a' : '#f5222d'
-                    }}
-                  />
-                </Col>
-                <Col xs={12} sm={6}>
-                  <Statistic
-                    title="最后更新"
-                    value={currentTime}
-                    valueStyle={{ fontSize: '12px' }}
-                  />
                 </Col>
               </Row>
             </Card>
           </Col>
 
           {/* 最近告警 - 紧凑布局 */}
-          <Col xs={24} xl={12}>
-            <Card 
+          <Col xs={24} lg={12}>
+            <Card className="dashboard-panel"
               title="最近告警" 
               size="small"
-              extra={<Badge count={recentAlerts.filter(a => a.level === 'error' || a.level === 'critical').length} />}
+              extra={<Link to="/alerts">查看告警</Link>}
             >
               <List
                 size="small"
@@ -502,13 +403,13 @@ const Dashboard: React.FC = () => {
                     <List.Item.Meta
                       avatar={getAlertIcon(alert.level)}
                       title={
-                        <Space>
+                        <Space wrap>
                           <Tag color={getAlertColor(alert.level)}>{alert.level.toUpperCase()}</Tag>
                           <Text style={{ fontSize: '13px' }}>{alert.title || alert.description}</Text>
                         </Space>
                       }
                       description={
-                        <Space style={{ fontSize: '11px' }}>
+                        <Space wrap style={{ fontSize: '12px' }}>
                           <Text type="secondary">{alert.source}</Text>
                           <Text type="secondary">•</Text>
                           <Text type="secondary">{new Date(alert.createdAt).toLocaleString()}</Text>
@@ -635,83 +536,22 @@ const Dashboard: React.FC = () => {
         refreshInterval={3000}
       />
     }
-  ], [formattedMetrics, metricsLoading, stats, isConnected, connectionState, currentTime, plugins, loading, recentAlerts, refreshData]);
-
-      if (loading) {
-    return (
-      <div style={{ 
-        display: 'flex', 
-        justifyContent: 'center', 
-        alignItems: 'center', 
-        height: '50vh' 
-      }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
+  ], [formattedMetrics, currentTime, cpuPercent, memoryPercent, plugins, loading, recentAlerts]);
 
   return (
-    <div>
-      <Row justify="space-between" align="middle" style={{ marginBottom: 16 }}>
-        <Col>
-          <Title level={3} style={{ margin: 0, fontSize: '20px' }}>
-            <DashboardOutlined /> 仪表板
-          </Title>
-          <Text type="secondary" style={{ fontSize: '13px' }}>欢迎回来, {user?.username}</Text>
-        </Col>
-        <Col>
-          <Space size="small">
-            <Button size="small" type="primary" icon={<ReloadOutlined />} onClick={refreshData} loading={loading}>
-              刷新
-            </Button>
-            <Button size="small" icon={<ApiOutlined />} onClick={testWebSocketConnection}>
-              测试连接
-            </Button>
-            {!isConnected && (
-              <Button size="small" type="primary" icon={<ApiOutlined />} onClick={reconnect}>
-                重连
-              </Button>
-            )}
-            <Button size="small" danger onClick={clearAuthAndReload}>
-              重新登录
-            </Button>
-          </Space>
-        </Col>
-      </Row>
-
-      {/* 连接状态提示 - 紧凑样式 */}
-      {!isConnected && (
-        <AntAlert
-          message="实时连接断开"
-          description="WebSocket连接已断开，部分实时功能可能不可用。"
-          type="warning"
-          showIcon
-          closable
-          style={{ marginBottom: 12 }}
-        />
-      )}
-
-      {/* 调试信息面板 - 紧凑样式 */}
-      {import.meta.env.DEV && (
-        <AntAlert
-          message="开发调试信息"
-          description={
-            <div>
-              <div style={{ fontSize: '11px', fontFamily: 'monospace', marginBottom: '8px' }}>
-                <div>🌐 API: {import.meta.env.VITE_API_BASE_URL || 'default'} | 🔐 Token: {authService.getToken() ? '✓' : '❌'} | 📡 状态: {connectionState}</div>
-              </div>
-              <Space size="small">
-                <Button size="small" onClick={testWebSocketConnection}>测试连接</Button>
-                <Button size="small" onClick={refreshAuth}>刷新Token</Button>
-                <Button danger size="small" onClick={clearAuthAndReload}>重新登录</Button>
-              </Space>
-            </div>
-          }
-          type="info"
-          showIcon
-          closable
-          style={{ marginBottom: 12 }}
-        />
+    <div className="dashboard-page">
+      <PageHeader title="仪表盘" description="查看网关运行状态、系统资源和近期告警"
+        actions={
+          <>
+            <Badge status={isConnected ? 'success' : 'default'} text={isConnected ? '实时连接正常' : '实时连接未建立'} />
+            <Button icon={<ReloadOutlined />} onClick={refreshData} loading={loading}>刷新</Button>
+          </>
+        }
+      />
+      {!isConnected && connectionState !== 'CONNECTING' && (
+        <AntAlert className="dashboard-connection-alert" message="实时连接未建立"
+          description="实时数据暂停更新。可以重连，或手动刷新当前数据。"
+          type="warning" showIcon action={<Button size="small" onClick={() => void reconnect()}>重连</Button>} />
       )}
 
       <Tabs 

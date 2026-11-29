@@ -18,10 +18,10 @@
         "add_tags": {
           "color_analyzed": "true"
         },
-        "field": "value.hue",
+        "parameters": {"field": "hue"},
         "output_key": "rounded_hue",
         "precision": 1,
-        "type": "round"
+        "type": "extract_field"
       }
     },
     {

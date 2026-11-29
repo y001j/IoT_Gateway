@@ -56,6 +56,8 @@ type NotificationService interface {
 	SendNotification(channelID string, alert *models.Alert) error
 	TestChannel(channelID string) error
 	GetChannels() ([]models.NotificationChannel, error)
+	// NotifyAlert 按渠道配置发送告警通知（告警服务在新告警和告警解决时调用）
+	NotifyAlert(alert models.Alert, event string)
 }
 
 // NewAlertIntegrationService 创建告警集成服务
@@ -125,13 +127,14 @@ func (s *AlertIntegrationService) Stop() error {
 
 // subscribeToRuleEngineAlerts 订阅规则引擎告警
 func (s *AlertIntegrationService) subscribeToRuleEngineAlerts() error {
-	// 只订阅通用告警主题，避免重复接收
-	subjects := []string{
-		"iot.alerts.triggered",
+	// 只订阅通用告警主题，避免重复接收；恢复事件来自配置了 resolve_on_recover 的告警
+	handlers := map[string]nats.MsgHandler{
+		"iot.alerts.triggered":     s.handleRuleEngineAlert,
+		rules.AlertResolvedSubject: s.handleRuleEngineResolved,
 	}
 
-	for _, subject := range subjects {
-		sub, err := s.natsConn.Subscribe(subject, s.handleRuleEngineAlert)
+	for subject, handler := range handlers {
+		sub, err := s.natsConn.Subscribe(subject, handler)
 		if err != nil {
 			return fmt.Errorf("订阅主题 %s 失败: %w", subject, err)
 		}
@@ -140,6 +143,36 @@ func (s *AlertIntegrationService) subscribeToRuleEngineAlerts() error {
 	}
 
 	return nil
+}
+
+// ruleAlertDedupKey 规则告警的去重键：同一规则、设备、数据点
+func ruleAlertDedupKey(ruleID, deviceID, key string) string {
+	return fmt.Sprintf("rule:%s|%s|%s", ruleID, deviceID, key)
+}
+
+// handleRuleEngineResolved 处理规则引擎的告警恢复事件：自动解决对应的未解决告警
+func (s *AlertIntegrationService) handleRuleEngineResolved(msg *nats.Msg) {
+	var ev RuleEngineAlert
+	if err := json.Unmarshal(msg.Data, &ev); err != nil {
+		log.Error().Err(err).Msg("解析告警恢复事件失败")
+		return
+	}
+	id, err := s.alertService.ResolveByDedupKey(ruleAlertDedupKey(ev.RuleID, ev.DeviceID, ev.Key), ev.ID, "system", "自动解决：数据已恢复正常")
+	if err != nil {
+		log.Warn().Err(err).Str("rule_id", ev.RuleID).Msg("自动解决告警失败")
+		return
+	}
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.activeAlerts, id)
+	if t, ok := s.autoResolveTimers[id]; ok {
+		t.Stop()
+		delete(s.autoResolveTimers, id)
+	}
+	s.mu.Unlock()
+	log.Info().Str("alert_id", id).Str("rule_id", ev.RuleID).Str("device_id", ev.DeviceID).Msg("数据恢复正常，告警已自动解决")
 }
 
 // handleRuleEngineAlert 处理来自规则引擎的告警
@@ -178,16 +211,13 @@ func (s *AlertIntegrationService) handleRuleEngineAlert(msg *nats.Msg) {
 	// 记录节流时间
 	s.recordThrottle(&ruleAlert)
 
-	// 发送通知
-	go s.sendNotifications(alert, ruleAlert.NotificationChannels)
+	// 通知由告警服务在新建告警（以及解决告警）时发送，合并到已有告警的重复触发不再通知
+	_ = alert
 
-	// 设置自动解决（如果启用）
+	// 设置自动解决（如果启用）；重复触发会重置计时，告警在最后一次触发后超时才自动解决
 	if ruleAlert.AutoResolve && ruleAlert.ResolveTimeout > 0 {
 		s.scheduleAutoResolve(alert.ID, ruleAlert.ResolveTimeout)
 	}
-
-	// 发布告警事件到前端
-	s.publishAlertToFrontend(alert)
 }
 
 // convertAndCreateAlert 转换并创建告警
@@ -200,6 +230,12 @@ func (s *AlertIntegrationService) convertAndCreateAlert(ruleAlert *RuleEngineAle
 		"key":       ruleAlert.Key,
 		"value":     ruleAlert.Value,
 		"priority":  ruleAlert.Priority,
+		// 规则引擎的告警 ID：恢复事件带同一 ID，据此只解决对应的这次告警
+		"source_alert_id": ruleAlert.ID,
+	}
+	if len(ruleAlert.NotificationChannels) > 0 {
+		// 规则 alert 动作的 notify：通知服务按这些渠道（ID 或名称）发送
+		data["notify_channels"] = ruleAlert.NotificationChannels
 	}
 
 	// 添加标签到数据中
@@ -216,12 +252,23 @@ func (s *AlertIntegrationService) convertAndCreateAlert(ruleAlert *RuleEngineAle
 		Level:       ruleAlert.Level,
 		Source:      "rule-engine",
 		Data:        data,
+		// 同一规则、设备、数据点的告警未解决期间只保留一条，再次触发时累加次数
+		DedupKey: ruleAlertDedupKey(ruleAlert.RuleID, ruleAlert.DeviceID, ruleAlert.Key),
 	}
 
 	// 创建告警
 	alert, err := s.alertService.CreateAlert(createReq)
 	if err != nil {
 		return nil, fmt.Errorf("创建告警失败: %w", err)
+	}
+
+	if alert.Occurrences > 1 {
+		log.Debug().
+			Str("alert_id", alert.ID).
+			Str("rule_id", ruleAlert.RuleID).
+			Int("occurrences", alert.Occurrences).
+			Msg("告警重复触发，已合并到未解决的告警")
+		return alert, nil
 	}
 
 	// 存储到活跃告警映射
@@ -281,34 +328,6 @@ func (s *AlertIntegrationService) recordThrottle(ruleAlert *RuleEngineAlert) {
 	s.alertThrottleMap[throttleKey] = time.Now()
 }
 
-// sendNotifications 发送通知
-func (s *AlertIntegrationService) sendNotifications(alert *models.Alert, channelIDs []string) {
-	if s.notificationService == nil {
-		log.Warn().Msg("通知服务未配置，跳过通知发送")
-		return
-	}
-
-	if len(channelIDs) == 0 {
-		log.Debug().Str("alert_id", alert.ID).Msg("未配置通知渠道")
-		return
-	}
-
-	for _, channelID := range channelIDs {
-		if err := s.notificationService.SendNotification(channelID, alert); err != nil {
-			log.Error().
-				Err(err).
-				Str("alert_id", alert.ID).
-				Str("channel_id", channelID).
-				Msg("发送通知失败")
-		} else {
-			log.Debug().
-				Str("alert_id", alert.ID).
-				Str("channel_id", channelID).
-				Msg("通知发送成功")
-		}
-	}
-}
-
 // scheduleAutoResolve 安排自动解决
 func (s *AlertIntegrationService) scheduleAutoResolve(alertID string, timeout time.Duration) {
 	s.mu.Lock()
@@ -352,40 +371,10 @@ func (s *AlertIntegrationService) autoResolveAlert(alertID string) error {
 	delete(s.autoResolveTimers, alertID)
 	s.mu.Unlock()
 
-	// 发布解决事件到前端
-	s.publishAlertResolvedToFrontend(alertID)
-
 	return nil
 }
 
-// publishAlertToFrontend 发布告警到前端
-func (s *AlertIntegrationService) publishAlertToFrontend(alert *models.Alert) {
-	alertData := map[string]interface{}{
-		"type":      "alert_created",
-		"alert_id":  alert.ID,
-		"alert":     alert,
-		"timestamp": time.Now(),
-	}
-
-	data, _ := json.Marshal(alertData)
-	if err := s.natsConn.Publish("iot.frontend.alerts", data); err != nil {
-		log.Warn().Err(err).Msg("发布告警到前端失败")
-	}
-}
-
-// publishAlertResolvedToFrontend 发布告警解决到前端
-func (s *AlertIntegrationService) publishAlertResolvedToFrontend(alertID string) {
-	alertData := map[string]interface{}{
-		"type":      "alert_resolved",
-		"alert_id":  alertID,
-		"timestamp": time.Now(),
-	}
-
-	data, _ := json.Marshal(alertData)
-	if err := s.natsConn.Publish("iot.frontend.alerts", data); err != nil {
-		log.Warn().Err(err).Msg("发布告警解决到前端失败")
-	}
-}
+// 告警创建/解决事件由告警服务统一发布到 FrontendAlertSubject（系统告警、手动告警同样需要通知前端）
 
 // cleanupRoutine 清理协程
 func (s *AlertIntegrationService) cleanupRoutine() {
@@ -413,6 +402,13 @@ func (s *AlertIntegrationService) cleanup() {
 	for key, lastTime := range s.alertThrottleMap {
 		if now.Sub(lastTime) > time.Hour {
 			delete(s.alertThrottleMap, key)
+		}
+	}
+
+	// 清理已被手动解决、删除或淘汰的告警（以前只在自动解决时清理，手动解决的告警一直留在映射里）
+	for id := range s.activeAlerts {
+		if a, err := s.alertService.GetAlert(id); err != nil || a.Status == "resolved" {
+			delete(s.activeAlerts, id)
 		}
 	}
 

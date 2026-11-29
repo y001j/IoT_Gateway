@@ -3,12 +3,13 @@ package rules
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
 	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/iot-gateway/internal/notify"
 )
 
 // RuleEngineConfig 规则引擎配置
@@ -29,8 +31,14 @@ type RuleEngineConfig struct {
 
 	// PublishRuleEvents 是否为每次条件评估发布 iot.rules.evaluated / action_executed / executed 事件。
 	// 这些事件的数量与 "数据点数 × 候选规则数" 成正比，默认关闭；
-	// 规则命中事件 iot.rules.matched 始终发布。
+	// 规则命中事件 iot.rules.matched 由 MatchedEvents 控制。
 	PublishRuleEvents bool `yaml:"publish_rule_events" json:"publish_rule_events"`
+	// MatchedEvents 规则命中事件 iot.rules.matched 的发布方式：
+	//   all（默认）：每次命中都发布；sampled：每条规则每个 MatchedEventInterval 最多发布一次；off：不发布。
+	// 命中率高时每次命中都要序列化并发布一条事件，是规则引擎最大的额外开销
+	MatchedEvents string `yaml:"matched_events" json:"matched_events"`
+	// MatchedEventInterval sampled 模式的发布间隔（"1s" 或秒数，默认 1 秒）
+	MatchedEventInterval interface{} `yaml:"matched_event_interval" json:"matched_event_interval"`
 	// PendingLimitMsgs / PendingLimitBytes NATS 订阅的本地缓冲上限
 	PendingLimitMsgs  int `yaml:"pending_limit_msgs" json:"pending_limit_msgs"`
 	PendingLimitBytes int `yaml:"pending_limit_bytes" json:"pending_limit_bytes"`
@@ -38,10 +46,10 @@ type RuleEngineConfig struct {
 
 // RuleOutputHeader 规则引擎发布的数据（转发、聚合结果等）携带的消息头。
 // 规则引擎订阅数据流时会忽略带有该消息头的消息，防止规则输出被再次处理形成环路。
-const RuleOutputHeader = "Iot-Origin"
+const RuleOutputHeader = model.RuleOutputHeader
 
 // RuleOutputHeaderValue RuleOutputHeader 的取值
-const RuleOutputHeaderValue = "rule-engine"
+const RuleOutputHeaderValue = model.RuleOutputHeaderValue
 
 // PublishRuleOutput 发布规则输出消息（带环路保护消息头）
 func PublishRuleOutput(nc *nats.Conn, subject string, data []byte) error {
@@ -84,6 +92,12 @@ type RuleEngineService struct {
 	loopGuardSkipped  atomic.Int64
 	publishRuleEvents bool
 
+	// 规则命中事件
+	matchedEventsMode    string        // all / sampled / off
+	matchedEventInterval time.Duration // sampled 模式的间隔
+	matchedEventLast     sync.Map      // 规则 ID -> *atomic.Int64（上次发布的 UnixNano）
+	matchedEventsSkipped atomic.Int64
+
 	// 监控和错误处理
 	monitor       *RuleMonitor
 	enableMetrics bool
@@ -91,6 +105,12 @@ type RuleEngineService struct {
 	// 规则索引系统
 	ruleIndex    *Index
 	useRuleIndex bool
+
+	// 写入动作使用的设备写入接口（SetPointWriter）
+	pointWriter PointWriter
+
+	// 异步动作（action.async）的并发控制
+	async asyncState
 }
 
 // GetRuleManager 获取规则管理器实例
@@ -102,6 +122,9 @@ func (s *RuleEngineService) GetRuleManager() RuleManager {
 type RuleTask struct {
 	Rule  *Rule
 	Point model.Point
+	// Rules 不为空时，一个任务按顺序处理该数据点的所有候选规则（以前每条规则一个任务，
+	// 每个数据点要经过 N 次 channel 发送和 N 次统计加锁）。统计仍按规则计数
+	Rules []*Rule
 }
 
 // NewRuleEngineService 创建规则引擎服务
@@ -203,6 +226,7 @@ func toInt(v interface{}) (int, bool) {
 
 // RegisterActionHandler 注册动作处理器（并发安全，可在运行时调用）
 func (s *RuleEngineService) RegisterActionHandler(actionType string, handler ActionHandler) {
+	registerCustomActionType(actionType)
 	s.handlersMu.Lock()
 	s.actionHandlers[actionType] = handler
 	s.handlersMu.Unlock()
@@ -231,18 +255,22 @@ func (s *RuleEngineService) getActionHandler(actionType string) (ActionHandler, 
 //
 // 数据点的值取 functions 配置中第一个已计算出的函数（以前遍历 map 取"第一个"，
 // Go 的 map 遍历顺序随机，配置多个函数时输出值不确定）。
-func (s *RuleEngineService) handleAggregateResult(aggregateResult *AggregateResult, originalPoint model.Point, rule *Rule, action *Action) error {
+func (s *RuleEngineService) handleAggregateResult(aggregateResult *AggregateResult, originalPoint model.Point, rule *Rule, action *Action) (model.Point, error) {
 	if aggregateResult == nil {
-		return nil
+		return model.Point{}, fmt.Errorf("聚合结果为空")
 	}
 	config := action.Config
 	outputKey := ""
 	forward := false
+	forwardAll := true
 	if output, ok := config["output"].(map[string]interface{}); ok {
 		if keyTemplate, ok := output["key_template"].(string); ok {
 			outputKey = s.formatOutputKey(keyTemplate, originalPoint)
 		}
 		forward, _ = output["forward"].(bool)
+		if v, ok := output["forward_all_functions"].(bool); ok {
+			forwardAll = v
+		}
 	} else {
 		outputKey, _ = config["output_key"].(string)
 		// output_key 也支持模板（例如 "{{.Key}}_stats"）。以前只有 output.key_template 做替换，
@@ -251,6 +279,9 @@ func (s *RuleEngineService) handleAggregateResult(aggregateResult *AggregateResu
 			outputKey = s.formatOutputKey(outputKey, originalPoint)
 		}
 		forward, _ = config["forward"].(bool)
+	}
+	if v, ok := config["forward_all_functions"].(bool); ok {
+		forwardAll = v
 	}
 	if outputKey == "" {
 		outputKey = "aggregated_result"
@@ -276,17 +307,62 @@ func (s *RuleEngineService) handleAggregateResult(aggregateResult *AggregateResu
 	resultPoint.SetTagsSafe(originalPoint.GetTagsCopy())
 	resultPoint.AddTag("aggregated", "true")
 	resultPoint.AddTag("source_rule", rule.ID)
-	resultPoint.AddTag("window_count", fmt.Sprintf("%d", aggregateResult.Count))
+	resultPoint.AddTag("window_count", strconv.FormatInt(aggregateResult.Count, 10))
 	if fnName != "" {
 		resultPoint.AddTag("function", fnName)
+	}
+	// 所有函数的结果都放进 agg_<函数名> 标签：后续动作的条件可以写 {"field": "agg_max", "operator": "gt", ...}
+	// （标签值是数字字符串，比较时按数值比较）
+	fnNames := sortedFunctionNames(aggregateResult.Functions)
+	for _, name := range fnNames {
+		resultPoint.AddTag("agg_"+name, formatAggregateValue(aggregateResult.Functions[name]))
 	}
 
 	if forward {
 		if err := s.publishPoint(resultPoint); err != nil {
-			return fmt.Errorf("发布聚合结果失败: %w", err)
+			return resultPoint, fmt.Errorf("发布聚合结果失败: %w", err)
+		}
+		// 以前只转发第一个函数的结果（例如 functions 为 avg/max/min 时 max、min 丢失）。
+		// 其余函数各自发布到 <输出键>_<函数名>，可用 forward_all_functions: false 关闭
+		if forwardAll {
+			for _, name := range fnNames {
+				if name == fnName {
+					continue
+				}
+				p := resultPoint.Clone()
+				p.Key = outputKey + "_" + name
+				p.Value = aggregateResult.Functions[name]
+				p.AddTag("function", name)
+				if err := s.publishPoint(p); err != nil {
+					return resultPoint, fmt.Errorf("发布聚合结果失败: %w", err)
+				}
+			}
 		}
 	}
-	return nil
+	return resultPoint, nil
+}
+
+// sortedFunctionNames 按名称排序的聚合函数名
+func sortedFunctionNames(functions map[string]interface{}) []string {
+	names := make([]string, 0, len(functions))
+	for k := range functions {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// formatAggregateValue 把聚合函数结果格式化为标签值
+func formatAggregateValue(v interface{}) string {
+	switch x := v.(type) {
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 32)
+	case nil:
+		return ""
+	}
+	return fmt.Sprint(v)
 }
 
 // primaryAggregateValue 按 functions 配置的顺序选出第一个已计算出的函数值
@@ -349,6 +425,24 @@ func (s *RuleEngineService) Init(cfg any) error {
 
 	s.config = &config
 	s.publishRuleEvents = config.PublishRuleEvents
+	switch config.MatchedEvents {
+	case "", "all":
+		s.matchedEventsMode = "all"
+	case "sampled", "off":
+		s.matchedEventsMode = config.MatchedEvents
+	default:
+		return fmt.Errorf("rule_engine.matched_events 只能是 all、sampled 或 off: %q", config.MatchedEvents)
+	}
+	s.matchedEventInterval = time.Second
+	if config.MatchedEventInterval != nil {
+		d, err := ParseDurationValue(config.MatchedEventInterval)
+		if err != nil {
+			return fmt.Errorf("rule_engine.matched_event_interval: %w", err)
+		}
+		if d > 0 {
+			s.matchedEventInterval = d
+		}
+	}
 
 	// 设置默认值
 	if s.config.RulesDir == "" {
@@ -437,12 +531,10 @@ func (s *RuleEngineService) Start(ctx context.Context) error {
 
 	// 注册内建的告警处理器（如果外部没有注册其他实现）
 	if _, exists := s.getActionHandler("alert"); !exists {
-		builtinAlertHandler := &BuiltinAlertHandler{
-			natsConn:    s.bus,
-			throttleMap: make(map[string]time.Time),
-		}
-		go builtinAlertHandler.startCleanupRoutine()
-		s.RegisterActionHandler("alert", builtinAlertHandler)
+		s.RegisterActionHandler("alert", NewBuiltinAlertHandler(s.bus))
+	}
+	if _, exists := s.getActionHandler("write"); !exists {
+		s.RegisterActionHandler("write", NewWriteActionHandler(s.pointWriter))
 	}
 
 	// 订阅数据主题
@@ -609,20 +701,27 @@ func (s *RuleEngineService) dispatchPoint(point model.Point) {
 		rules = s.manager.GetEnabledRules()
 	}
 
+	enabled := make([]*Rule, 0, len(rules))
 	for _, rule := range rules {
-		if rule == nil || !rule.Enabled {
-			continue
+		if rule != nil && rule.Enabled {
+			enabled = append(enabled, rule)
 		}
-		if s.optimizedPool == nil {
-			// 没有工作池（例如测试或尚未启动）时同步处理
+	}
+	if len(enabled) == 0 {
+		return
+	}
+	if s.optimizedPool == nil {
+		// 没有工作池（例如测试或尚未启动）时同步处理
+		for _, rule := range enabled {
 			_ = s.processRule(rule, point)
-			continue
 		}
-		if !s.optimizedPool.SubmitTask(RuleTask{Rule: rule, Point: point}) {
-			// 不再回退为同步处理：同步处理会和队列中较早的点乱序，
-			// 丢弃数量通过工作池统计和 GetDroppedPoints 观测
-			s.droppedPoints.Add(1)
-		}
+		return
+	}
+	// 同一数据点的所有候选规则作为一个任务提交（同一序列总在同一个 worker，顺序不变）
+	if !s.optimizedPool.SubmitTask(RuleTask{Rules: enabled, Point: point}) {
+		// 不再回退为同步处理：同步处理会和队列中较早的点乱序，
+		// 丢弃数量通过工作池统计和 GetDroppedPoints 观测（按规则计数）
+		s.droppedPoints.Add(int64(len(enabled)))
 	}
 }
 
@@ -685,20 +784,28 @@ func (s *RuleEngineService) processRule(rule *Rule, point model.Point) error {
 		})
 	}
 	if !matched {
+		s.notifyUnmatched(rule, point)
 		return nil
 	}
 
-	s.publishRuleEvent("matched", rule, point, map[string]interface{}{
-		"matched":       true,
-		"duration_ns":   duration.Nanoseconds(),
-		"actions_count": len(rule.Actions),
-	})
+	if s.shouldPublishMatched(rule.ID) {
+		s.publishRuleEvent("matched", rule, point, map[string]interface{}{
+			"matched":       true,
+			"duration_ns":   duration.Nanoseconds(),
+			"actions_count": len(rule.Actions),
+		})
+	}
 
 	current := point
-	executed := make([]map[string]interface{}, 0, len(rule.Actions))
+	// 动作明细只用于规则事件；没开启时不构造（以前每次命中、每个动作都分配一个 map）
+	var executed []map[string]interface{}
+	if s.publishRuleEvents {
+		executed = make([]map[string]interface{}, 0, len(rule.Actions))
+	}
 	var totalDuration time.Duration
 	successCount, errorCount := 0, 0
 	filtered := false
+	stopped := ""
 
 	for i := range rule.Actions {
 		action := &rule.Actions[i]
@@ -707,15 +814,20 @@ func (s *RuleEngineService) processRule(rule *Rule, point model.Point) error {
 		actionDuration := time.Since(actionStart)
 		totalDuration += actionDuration
 
-		entry := map[string]interface{}{
-			"type":        action.Type,
-			"index":       i,
-			"duration_ns": actionDuration.Nanoseconds(),
-			"success":     err == nil,
+		var entry map[string]interface{}
+		if s.publishRuleEvents {
+			entry = map[string]interface{}{
+				"type":        action.Type,
+				"index":       i,
+				"duration_ns": actionDuration.Nanoseconds(),
+				"success":     err == nil,
+			}
 		}
 		if err != nil {
 			errorCount++
-			entry["error"] = err.Error()
+			if entry != nil {
+				entry["error"] = err.Error()
+			}
 			if s.enableMetrics && s.monitor != nil {
 				s.monitor.RecordError(ErrorTypeAction, ErrorLevelError,
 					fmt.Sprintf("动作执行失败: %s", action.Type), err.Error(),
@@ -723,7 +835,7 @@ func (s *RuleEngineService) processRule(rule *Rule, point model.Point) error {
 						"rule_id":      rule.ID,
 						"rule_name":    rule.Name,
 						"action_type":  action.Type,
-						"action_index": fmt.Sprintf("%d", i),
+						"action_index": strconv.Itoa(i),
 						"device_id":    current.DeviceID,
 						"key":          current.Key,
 					})
@@ -731,19 +843,25 @@ func (s *RuleEngineService) processRule(rule *Rule, point model.Point) error {
 			log.Debug().Err(err).Str("rule_id", rule.ID).Str("action_type", action.Type).Msg("执行规则动作失败")
 		} else {
 			successCount++
-			if next, stop := applyActionResult(action.Type, result, current); stop {
-				filtered = true
-				entry["filtered"] = true
-			} else {
+			next, reason := applyActionResult(action.Type, result, current)
+			switch reason {
+			case stopNone:
 				current = next
+			case stopFiltered:
+				filtered = true
+			default:
+				stopped = reason
+			}
+			if entry != nil && reason != stopNone {
+				entry[reason] = true
 			}
 		}
-		executed = append(executed, entry)
 
-		if s.publishRuleEvents {
+		if entry != nil {
+			executed = append(executed, entry)
 			s.publishRuleEvent("action_executed", rule, current, map[string]interface{}{"action": entry})
 		}
-		if filtered {
+		if filtered || stopped != "" {
 			break
 		}
 	}
@@ -764,28 +882,102 @@ func (s *RuleEngineService) processRule(rule *Rule, point model.Point) error {
 	return nil
 }
 
-// applyActionResult 根据动作结果决定管道的下一步：
-// 返回 (下一个动作的输入, 是否终止管道)
-func applyActionResult(actionType string, result *ActionResult, current model.Point) (model.Point, bool) {
+// aggregatePointKey 聚合动作结果中存放聚合结果点的字段
+const aggregatePointKey = "aggregate_point"
+
+// 动作管道终止原因
+const (
+	stopNone          = ""
+	stopFiltered      = "filtered"       // filter 判定过滤
+	stopWindowPending = "window_pending" // 聚合窗口尚未产出结果
+)
+
+// shouldPublishMatched 按 matched_events 配置决定是否发布这次规则命中事件
+func (s *RuleEngineService) shouldPublishMatched(ruleID string) bool {
+	switch s.matchedEventsMode {
+	case "off":
+		s.matchedEventsSkipped.Add(1)
+		return false
+	case "sampled":
+		now := time.Now().UnixNano()
+		v, ok := s.matchedEventLast.Load(ruleID)
+		if !ok {
+			v, _ = s.matchedEventLast.LoadOrStore(ruleID, new(atomic.Int64))
+		}
+		last := v.(*atomic.Int64)
+		prev := last.Load()
+		if now-prev < int64(s.matchedEventInterval) || !last.CompareAndSwap(prev, now) {
+			s.matchedEventsSkipped.Add(1)
+			return false
+		}
+		return true
+	}
+	return true
+}
+
+// GetMatchedEventsSkipped 返回因 matched_events 配置未发布的规则命中事件数
+func (s *RuleEngineService) GetMatchedEventsSkipped() int64 {
+	return s.matchedEventsSkipped.Load()
+}
+
+// unmatchedObserver 需要知道规则"不匹配"的动作处理器（有状态告警据此发布恢复事件，写入动作据此写入 reset_value）
+type unmatchedObserver interface {
+	ObserveUnmatched(point model.Point, rule *Rule, config map[string]interface{})
+}
+
+// notifyUnmatched 规则不匹配时通知有状态告警动作（配置了 for/resolve_on_recover）和配置了 reset_value 的写入动作，
+// 检查只是几次 map 查找
+func (s *RuleEngineService) notifyUnmatched(rule *Rule, point model.Point) {
+	for i := range rule.Actions {
+		action := &rule.Actions[i]
+		switch {
+		case action.Type == "alert" && AlertStatefulConfig(action.Config):
+		case action.Type == "write" && writeHasReset(action.Config):
+		default:
+			continue
+		}
+		if h, ok := s.getActionHandler(action.Type); ok {
+			if o, ok := h.(unmatchedObserver); ok {
+				o.ObserveUnmatched(point, rule, action.Config)
+			}
+		}
+	}
+}
+
+// applyActionResult 根据动作结果决定管道的下一步：返回 (下一个动作的输入, 终止原因)。
+//   - filter 判定过滤：终止；
+//   - transform 输出 transformed_point：作为后续输入；
+//   - aggregate 产出结果：聚合结果点作为后续输入（以前后续动作拿到的仍是原始点，"聚合 → 告警"无法实现）；
+//     窗口未产出结果：后续动作不执行。
+func applyActionResult(actionType string, result *ActionResult, current model.Point) (model.Point, string) {
 	if result == nil {
-		return current, false
+		return current, stopNone
 	}
 	output, ok := result.Output.(map[string]interface{})
 	if !ok {
-		return current, false
+		if actionType == "aggregate" {
+			return current, stopWindowPending
+		}
+		return current, stopNone
 	}
 	if f, ok := output["filtered"].(bool); ok && f {
-		return current, true
+		return current, stopFiltered
+	}
+	if actionType == "aggregate" {
+		if p, ok := output[aggregatePointKey].(model.Point); ok {
+			return p, stopNone
+		}
+		return current, stopWindowPending
 	}
 	switch tp := output["transformed_point"].(type) {
 	case model.Point:
-		return tp, false
+		return tp, stopNone
 	case *model.Point:
 		if tp != nil {
-			return *tp, false
+			return *tp, stopNone
 		}
 	}
-	return current, false
+	return current, stopNone
 }
 
 // processRuleTaskInternal 工作池调用的处理入口
@@ -801,7 +993,11 @@ func (s *RuleEngineService) executeAction(action *Action, point model.Point, rul
 	var err error
 
 	if handler, exists := s.getActionHandler(action.Type); exists {
-		result, err = handler.Execute(context.Background(), point, rule, action.Config)
+		if action.Async && asyncApplies(action.Type) {
+			// 后台执行：不阻塞后续动作，结果在后台记录到监控指标
+			return s.runAsyncAction(handler, action, point, rule)
+		}
+		result, err = s.invokeWithOptions(handler, action, point, rule)
 		if err == nil && result != nil && !result.Success {
 			msg := result.Error
 			if msg == "" {
@@ -810,17 +1006,27 @@ func (s *RuleEngineService) executeAction(action *Action, point model.Point, rul
 			err = fmt.Errorf("%s", msg)
 		}
 		if err == nil && action.Type == "aggregate" && result != nil {
+			// 聚合窗口产出结果时，结果点作为后续动作的输入（aggregate_point）；窗口未完成时后续动作不执行
 			if output, ok := result.Output.(map[string]interface{}); ok {
 				if aggregated, ok := output["aggregated"].(bool); ok && aggregated {
-					var herr error
+					var (
+						rp   model.Point
+						herr error
+						ok   = true
+					)
 					switch ar := output["aggregate_result"].(type) {
 					case *AggregateResult: // actions.AggregateHandler
-						herr = s.handleAggregateResult(ar, point, rule, action)
+						rp, herr = s.handleAggregateResult(ar, point, rule, action)
 					case map[string]interface{}: // actions.OptimizedAggregateHandler
-						herr = s.handleOptimizedAggregateResult(ar, point, rule, action)
+						rp, herr = s.handleOptimizedAggregateResult(ar, point, rule, action)
+					default:
+						ok = false
 					}
 					if herr != nil {
 						log.Error().Err(herr).Msg("处理聚合结果失败")
+					}
+					if ok && rp.Key != "" {
+						output[aggregatePointKey] = rp
 					}
 				}
 			}
@@ -853,7 +1059,7 @@ func (s *RuleEngineService) executeAction(action *Action, point model.Point, rul
 }
 
 // handleOptimizedAggregateResult 处理 OptimizedAggregateHandler 输出的 map 格式聚合结果
-func (s *RuleEngineService) handleOptimizedAggregateResult(aggregateResult map[string]interface{}, originalPoint model.Point, rule *Rule, action *Action) error {
+func (s *RuleEngineService) handleOptimizedAggregateResult(aggregateResult map[string]interface{}, originalPoint model.Point, rule *Rule, action *Action) (model.Point, error) {
 	return s.handleAggregateResult(aggregateResultFromMap(aggregateResult), originalPoint, rule, action)
 }
 
@@ -1114,9 +1320,15 @@ func (s *RuleEngineService) GetMonitoringJSON() ([]byte, error) {
 
 // BuiltinAlertHandler 内建告警处理器 - 增强版
 type BuiltinAlertHandler struct {
-	natsConn    *nats.Conn
-	throttleMap map[string]time.Time // 节流控制
-	mu          sync.RWMutex         // 并发安全
+	natsConn  *nats.Conn
+	evaluator *Evaluator
+
+	mu          sync.Mutex
+	throttleMap map[string]time.Time   // 节流：键 -> 上次告警时间
+	states      map[string]*alertState // 有状态告警：键 -> 状态
+	specCache   sync.Map               // 配置 map 地址 -> *alertSpecEntry
+	stopCh      chan struct{}
+	stopOnce    sync.Once
 }
 
 // Name 返回处理器名称
@@ -1124,89 +1336,93 @@ func (h *BuiltinAlertHandler) Name() string {
 	return "BuiltinAlertHandler"
 }
 
-// Execute 执行告警动作 - 增强版
+// Execute 执行告警动作。
+//
+// 配置项：
+//   - level / message：级别和消息模板；
+//   - condition：可选，对动作的输入点（例如前面聚合动作的结果）再判断一次，不满足时不告警；
+//   - throttle：同一规则/设备/数据点的最小告警间隔（"5m" 或秒数）；
+//   - for：条件需要持续成立多久才告警（"30s" 或秒数）；
+//   - resolve_on_recover：条件不再成立时发布恢复事件（AlertResolvedSubject），Web 告警自动解决。
+//
+// 配置了 for 或 resolve_on_recover 时告警是有状态的：每次"异常→恢复"只告警一次，不再每个数据点都告警。
 func (h *BuiltinAlertHandler) Execute(ctx context.Context, point model.Point, rule *Rule, config map[string]interface{}) (*ActionResult, error) {
 	start := time.Now()
-
-	// 解析告警配置
-	level, ok := config["level"].(string)
-	if !ok {
-		level = "info"
+	spec, err := h.spec(config)
+	if err != nil {
+		return &ActionResult{Type: "alert", Success: false, Error: err.Error(), Duration: time.Since(start)}, nil
 	}
 
-	message, ok := config["message"].(string)
-	if !ok {
-		message = "触发告警"
-	}
-
-	// 解析节流配置
-	var throttleDuration time.Duration
-	if throttleStr, ok := config["throttle"].(string); ok {
-		if duration, err := time.ParseDuration(throttleStr); err == nil {
-			throttleDuration = duration
+	condTrue := true
+	if spec.cond != nil {
+		condTrue, err = h.evaluator.Evaluate(spec.cond, point)
+		if err != nil {
+			return &ActionResult{Type: "alert", Success: false, Error: fmt.Sprintf("告警条件评估失败: %v", err), Duration: time.Since(start)}, nil
 		}
 	}
 
-	// 处理消息模板
-	message = h.parseMessageTemplate(message, point, rule)
+	alertID := ""
+	if spec.stateful() {
+		if !condTrue {
+			h.observeRecovered(point, rule, spec)
+			return alertSkipped("condition_false", start), nil
+		}
+		var fire bool
+		var status string
+		alertID, fire, status = h.observeTrue(point, rule, spec)
+		if !fire {
+			return alertSkipped(status, start), nil
+		}
+	} else {
+		if !condTrue {
+			return alertSkipped("condition_false", start), nil
+		}
+		if spec.throttle > 0 && !h.tryThrottle(throttleKey(rule.ID, point), spec.throttle) {
+			return &ActionResult{
+				Type:     "alert",
+				Success:  true,
+				Duration: time.Since(start),
+				Output:   map[string]interface{}{"throttled": true},
+			}, nil
+		}
+		alertID = generateAlertID()
+	}
 
-	// 创建告警消息
 	alert := &Alert{
-		ID:        generateAlertID(),
+		ID:        alertID,
 		RuleID:    rule.ID,
 		RuleName:  rule.Name,
-		Level:     level,
-		Message:   message,
+		Level:     spec.level,
+		Message:   h.parseMessageTemplate(spec.message, point, rule),
 		DeviceID:  point.DeviceID,
 		Key:       point.Key,
 		Value:     point.Value,
 		Timestamp: time.Now(),
 		Tags:      point.GetTagsCopy(),
+		Throttle:  spec.throttle,
+		// Web 告警服务按这些通知渠道（ID 或名称）发送通知
+		NotificationChannels: spec.notify,
 	}
 
-	// 检查节流
-	if throttleDuration > 0 && h.shouldThrottle(alert, throttleDuration) {
-		return &ActionResult{
-			Type:     "alert",
-			Success:  true,
-			Error:    "告警被节流跳过",
-			Duration: time.Since(start),
-			Output:   map[string]interface{}{"throttled": true},
-		}, nil
-	}
+	// 发送告警到配置的通知渠道，并发布到 NATS（Web 告警服务订阅）
+	results := h.sendToChannels(ctx, alert, spec.channels)
+	h.publishToNATS(alert, spec.level)
 
-	// 记录节流时间
-	if throttleDuration > 0 {
-		h.recordThrottle(alert)
-	}
-
-	// 发送告警到多个通道
-	results := h.sendToChannels(ctx, alert, config)
-
-	// 发布到NATS
-	h.publishToNATS(alert, level)
-
-	// 统计结果
 	successCount := 0
-	var errors []string
+	var errs []string
 	for channel, result := range results {
 		if result.Success {
 			successCount++
 		} else {
-			errors = append(errors, fmt.Sprintf("%s: %s", channel, result.Error))
+			errs = append(errs, fmt.Sprintf("%s: %s", channel, result.Error))
 		}
 	}
-
 	success := successCount > 0 || len(results) == 0 // 如果没有配置通道，默认成功
-	errorMsg := ""
-	if len(errors) > 0 {
-		errorMsg = strings.Join(errors, "; ")
-	}
 
 	return &ActionResult{
 		Type:     "alert",
 		Success:  success,
-		Error:    errorMsg,
+		Error:    strings.Join(errs, "; "),
 		Duration: time.Since(start),
 		Output: map[string]interface{}{
 			"alert_id":       alert.ID,
@@ -1388,35 +1604,12 @@ func (h *BuiltinAlertHandler) extractFieldUsingReflection(value interface{}, fie
 	return nil
 }
 
-// shouldThrottle 检查是否应该节流
-func (h *BuiltinAlertHandler) shouldThrottle(alert *Alert, throttleDuration time.Duration) bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	throttleKey := fmt.Sprintf("%s:%s:%s", alert.RuleID, alert.DeviceID, alert.Key)
-
-	if lastTime, exists := h.throttleMap[throttleKey]; exists {
-		return time.Since(lastTime) < throttleDuration
-	}
-
-	return false
-}
-
-// recordThrottle 记录节流时间
-func (h *BuiltinAlertHandler) recordThrottle(alert *Alert) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	throttleKey := fmt.Sprintf("%s:%s:%s", alert.RuleID, alert.DeviceID, alert.Key)
-	h.throttleMap[throttleKey] = time.Now()
-}
-
 // sendToChannels 发送到多个通道
-func (h *BuiltinAlertHandler) sendToChannels(ctx context.Context, alert *Alert, config map[string]interface{}) map[string]ChannelResult {
+func (h *BuiltinAlertHandler) sendToChannels(ctx context.Context, alert *Alert, channels []ChannelConfig) map[string]ChannelResult {
 	results := make(map[string]ChannelResult)
-
-	// 解析通道配置
-	channels := h.parseChannelConfig(config)
+	if len(channels) == 0 {
+		channels = []ChannelConfig{{Type: "console"}}
+	}
 
 	for i, channel := range channels {
 		channelKey := fmt.Sprintf("%s_%d", channel.Type, i)
@@ -1427,13 +1620,18 @@ func (h *BuiltinAlertHandler) sendToChannels(ctx context.Context, alert *Alert, 
 		case "console":
 			err = h.sendConsoleAlert(alert)
 		case "webhook":
-			err = h.sendWebhookAlert(ctx, alert, channel.Config)
+			// 异步发送：同步发送时目标慢或不可达会让规则 worker 卡住最长 10 秒，
+			// 同一分片上所有设备的数据都会积压甚至被丢弃
+			cfg := channel.Config
+			err = sendNotificationAsync("webhook", alert, func(ctx context.Context, a *Alert) error { return h.sendWebhookAlert(ctx, a, cfg) })
 		case "nats":
 			err = h.sendNATSAlert(alert, channel.Config)
 		case "email":
-			err = h.sendEmailAlert(alert, channel.Config)
+			cfg := channel.Config
+			err = sendNotificationAsync("email", alert, func(ctx context.Context, a *Alert) error { return h.sendEmailAlert(ctx, a, cfg) })
 		case "sms":
-			err = h.sendSMSAlert(alert, channel.Config)
+			cfg := channel.Config
+			err = sendNotificationAsync("sms", alert, func(ctx context.Context, a *Alert) error { return h.sendSMSAlert(ctx, a, cfg) })
 		default:
 			err = fmt.Errorf("不支持的通知渠道: %s", channel.Type)
 		}
@@ -1453,25 +1651,69 @@ func (h *BuiltinAlertHandler) sendToChannels(ctx context.Context, alert *Alert, 
 	return results
 }
 
-// parseChannelConfig 解析通道配置
-func (h *BuiltinAlertHandler) parseChannelConfig(config map[string]interface{}) []ChannelConfig {
-	channels := []ChannelConfig{}
-
-	if channelsData, ok := config["channels"]; ok {
-		channelsBytes, _ := json.Marshal(channelsData)
-		if err := json.Unmarshal(channelsBytes, &channels); err != nil {
-			log.Warn().Err(err).Msg("告警通知渠道配置格式错误，已忽略")
+// parseChannels 解析并校验告警的通知渠道：每一项可以是渠道类型字符串（"console"）或 {type, config} 对象。
+// 以前只认对象，示例规则中的 ["console"] 每次告警都报"格式错误"后退回默认渠道
+func parseChannels(v interface{}) ([]ChannelConfig, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]interface{})
+	if !ok {
+		data, err := json.Marshal(v)
+		if err != nil || json.Unmarshal(data, &list) != nil {
+			return nil, fmt.Errorf("channels 必须是数组")
 		}
 	}
-
-	// 如果没有配置通道，默认添加console通道
-	if len(channels) == 0 {
-		channels = []ChannelConfig{
-			{Type: "console", Config: map[string]interface{}{}},
+	out := make([]ChannelConfig, 0, len(list))
+	for i, item := range list {
+		var ch ChannelConfig
+		switch x := item.(type) {
+		case string:
+			ch.Type = x
+		case map[string]interface{}:
+			ch.Type, _ = x["type"].(string)
+			ch.Config, _ = x["config"].(map[string]interface{})
+			if e, ok := x["enabled"].(bool); ok && !e {
+				continue
+			}
+		default:
+			return nil, fmt.Errorf("channels[%d] 必须是渠道类型字符串或 {type, config} 对象", i)
 		}
+		if ch.Config == nil {
+			ch.Config = map[string]interface{}{}
+		}
+		if err := validateChannel(ch); err != nil {
+			return nil, fmt.Errorf("channels[%d] (%s): %w", i, ch.Type, err)
+		}
+		out = append(out, ch)
 	}
+	return out, nil
+}
 
-	return channels
+func validateChannel(ch ChannelConfig) error {
+	switch ch.Type {
+	case "console":
+		return nil
+	case "webhook":
+		if u, _ := ch.Config["url"].(string); u == "" {
+			return fmt.Errorf("缺少 url")
+		}
+		return nil
+	case "nats":
+		if subj, _ := ch.Config["subject"].(string); subj == "" {
+			return fmt.Errorf("缺少 subject")
+		}
+		return nil
+	case "email":
+		_, err := notify.EmailConfigFromMap(ch.Config)
+		return err
+	case "sms":
+		_, err := notify.SMSConfigFromMap(ch.Config)
+		return err
+	case "":
+		return fmt.Errorf("缺少渠道类型")
+	}
+	return fmt.Errorf("不支持的通知渠道（可选 console、webhook、nats、email、sms）")
 }
 
 // publishToNATS 发布到NATS
@@ -1488,7 +1730,7 @@ func (h *BuiltinAlertHandler) publishToNATS(alert *Alert, level string) {
 				if err := h.natsConn.Publish(subject, data); err != nil {
 					log.Error().Err(err).Str("subject", subject).Msg("发布告警到NATS失败")
 				} else {
-					log.Info().Str("alert_id", alert.ID).Str("subject", subject).Str("level", level).Msg("告警发布到NATS成功")
+					log.Debug().Str("alert_id", alert.ID).Str("subject", subject).Str("level", level).Msg("告警发布到NATS成功")
 				}
 			}
 		}
@@ -1570,8 +1812,7 @@ func (h *BuiltinAlertHandler) sendWebhookAlert(ctx context.Context, alert *Alert
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := webhookClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("发送请求失败: %w", err)
 	}
@@ -1581,6 +1822,38 @@ func (h *BuiltinAlertHandler) sendWebhookAlert(ctx context.Context, alert *Alert
 		return fmt.Errorf("Webhook响应错误: %d", resp.StatusCode)
 	}
 
+	return nil
+}
+
+// maxConcurrentNotifications 同时进行的告警通知（webhook、邮件、短信）上限，超出时丢弃并记录错误
+const maxConcurrentNotifications = 32
+
+var (
+	notifySem     = make(chan struct{}, maxConcurrentNotifications)
+	webhookClient = &http.Client{Timeout: 10 * time.Second}
+	notifyDropped atomic.Int64
+)
+
+// sendNotificationAsync 在后台发送通知，返回值只表示是否成功提交。
+// 同步发送时目标慢或不可达会让规则 worker 卡住，同一分片上所有设备的数据都会积压
+func sendNotificationAsync(kind string, alert *Alert, send func(ctx context.Context, a *Alert) error) error {
+	select {
+	case notifySem <- struct{}{}:
+	default:
+		n := notifyDropped.Add(1)
+		return fmt.Errorf("告警通知并发数已达上限 %d，已丢弃（累计 %d）", maxConcurrentNotifications, n)
+	}
+	cp := *alert
+	go func() {
+		defer func() { <-notifySem }()
+		ctx, cancel := context.WithTimeout(context.Background(), notify.DefaultTimeout)
+		defer cancel()
+		if err := send(ctx, &cp); err != nil {
+			log.Warn().Err(err).Str("channel", kind).Str("alert_id", cp.ID).Str("rule_id", cp.RuleID).Msg("发送告警通知失败")
+		} else {
+			log.Debug().Str("channel", kind).Str("alert_id", cp.ID).Msg("告警通知已发送")
+		}
+	}()
 	return nil
 }
 
@@ -1603,67 +1876,42 @@ func (h *BuiltinAlertHandler) sendNATSAlert(alert *Alert, config map[string]inte
 	return fmt.Errorf("NATS连接未初始化")
 }
 
-// sendEmailAlert 发送邮件告警 (企业功能 - 占位符实现)
-func (h *BuiltinAlertHandler) sendEmailAlert(alert *Alert, config map[string]interface{}) error {
-	// TODO: 实现邮件发送功能
-	// 预期配置参数:
-	// - smtp_host: SMTP服务器地址
-	// - smtp_port: SMTP端口 (25/465/587)
-	// - username: 邮箱用户名
-	// - password: 邮箱密码或应用密码
-	// - from: 发件人邮箱
-	// - to: 收件人邮箱列表
-	// - subject: 邮件主题模板
-	// - template: 邮件内容模板 (支持HTML)
-
-	// 以前什么都不做却返回 nil，投递结果显示"成功"。各渠道独立发送，返回错误不影响其他渠道。
-	log.Warn().
-		Str("alert_id", alert.ID).
-		Str("type", "email").
-		Interface("config", RedactConfig(config)).
-		Msg("邮件告警渠道尚未实现")
-	return fmt.Errorf("email: %w", ErrChannelNotImplemented)
-}
-
-// sendSMSAlert 发送短信告警 (企业功能 - 占位符实现)
-func (h *BuiltinAlertHandler) sendSMSAlert(alert *Alert, config map[string]interface{}) error {
-	// TODO: 实现短信发送功能
-	// 预期配置参数:
-	// - provider: 短信服务商 (aliyun/tencent/twilio)
-	// - access_key: 访问密钥
-	// - secret_key: 密钥
-	// - sign_name: 短信签名
-	// - template_code: 短信模板代码
-	// - phone_numbers: 接收手机号列表
-	// - template_params: 模板参数
-
-	log.Warn().
-		Str("alert_id", alert.ID).
-		Str("type", "sms").
-		Interface("config", RedactConfig(config)).
-		Msg("短信告警渠道尚未实现")
-	return fmt.Errorf("sms: %w", ErrChannelNotImplemented)
-}
-
-// ErrChannelNotImplemented 通知渠道尚未实现
-var ErrChannelNotImplemented = errors.New("该通知渠道尚未实现，请使用 webhook/nats 渠道或 Web 告警的通知渠道")
-
-// startCleanupRoutine 启动清理协程
-func (h *BuiltinAlertHandler) startCleanupRoutine() {
-	ticker := time.NewTicker(10 * time.Minute)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		h.mu.Lock()
-		now := time.Now()
-		for key, lastTime := range h.throttleMap {
-			// 清理超过1小时的记录
-			if now.Sub(lastTime) > time.Hour {
-				delete(h.throttleMap, key)
-			}
-		}
-		h.mu.Unlock()
+// sendEmailAlert 发送邮件告警（配置见 notify.EmailConfigFromMap；subject 可选，支持消息模板变量）
+func (h *BuiltinAlertHandler) sendEmailAlert(ctx context.Context, alert *Alert, config map[string]interface{}) error {
+	cfg, err := notify.EmailConfigFromMap(config)
+	if err != nil {
+		return err
 	}
+	subject := fmt.Sprintf("[%s] %s", strings.ToUpper(alert.Level), alert.RuleName)
+	if tpl, _ := config["subject"].(string); tpl != "" {
+		subject = alertTemplate(tpl, alert)
+	}
+	return notify.SendEmail(ctx, cfg, subject, alertEmailBody(alert))
+}
+
+// sendSMSAlert 发送短信告警（配置见 notify.SMSConfigFromMap）
+func (h *BuiltinAlertHandler) sendSMSAlert(ctx context.Context, alert *Alert, config map[string]interface{}) error {
+	cfg, err := notify.SMSConfigFromMap(config)
+	if err != nil {
+		return err
+	}
+	return notify.SendSMS(ctx, webhookClient, cfg, fmt.Sprintf("[%s] %s", strings.ToUpper(alert.Level), alert.Message))
+}
+
+// alertTemplate 替换邮件主题中的变量
+func alertTemplate(tpl string, a *Alert) string {
+	return strings.NewReplacer("{{.Level}}", a.Level, "{{.RuleName}}", a.RuleName, "{{.RuleID}}", a.RuleID,
+		"{{.DeviceID}}", a.DeviceID, "{{.Key}}", a.Key, "{{.Message}}", a.Message, "{{.Value}}", fmt.Sprint(a.Value)).Replace(tpl)
+}
+
+func alertEmailBody(a *Alert) string {
+	e := html.EscapeString
+	return fmt.Sprintf(`<h3>%s</h3><table cellpadding="4">
+<tr><td>级别</td><td>%s</td></tr><tr><td>规则</td><td>%s (%s)</td></tr>
+<tr><td>设备</td><td>%s</td></tr><tr><td>数据点</td><td>%s</td></tr><tr><td>值</td><td>%s</td></tr>
+<tr><td>时间</td><td>%s</td></tr></table>`,
+		e(a.Message), e(a.Level), e(a.RuleName), e(a.RuleID), e(a.DeviceID), e(a.Key), e(fmt.Sprint(a.Value)),
+		a.Timestamp.Format("2006-01-02 15:04:05"))
 }
 
 // ChannelConfig 通知渠道配置

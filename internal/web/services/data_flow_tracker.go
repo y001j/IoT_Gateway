@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -52,10 +53,15 @@ type flowCounter struct {
 	deviceID, key string
 	lastValue     interface{}
 	lastTimestamp time.Time
-	latencySum    time.Duration
+	latencyEWMA   float64 // 最近的采集延迟（毫秒，指数滑动平均）。以前是从开始统计起的累计平均，后期几乎不变
 	latencyN      int64
+	source        string // 数据点的 source 标签（适配器类型）
 	snaps         []flowSnapshot
+	snapsTrimmed  bool
 }
+
+// latencyAlpha 延迟滑动平均的权重：每个序列每秒采样一次，约 10 秒内的样本占主要权重
+const latencyAlpha = 0.2
 
 func newDataFlowTracker(nc *nats.Conn) *dataFlowTracker {
 	return &dataFlowTracker{
@@ -67,26 +73,29 @@ func newDataFlowTracker(nc *nats.Conn) *dataFlowTracker {
 }
 
 // ensureSubscribed 记录一次查询，未订阅时开始订阅
-func (t *dataFlowTracker) ensureSubscribed() {
-	if t == nil || t.nc == nil {
-		return
+func (t *dataFlowTracker) ensureSubscribed() error {
+	if t == nil || t.nc == nil || !t.nc.IsConnected() {
+		return fmt.Errorf("NATS 未连接")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.lastQuery = time.Now()
 	if t.sub != nil {
-		return
+		return nil
 	}
+	// 上次订阅留下的计数和快照必须清掉：速率按"本次订阅开始"计算，
+	// 以前停止后再次订阅时旧计数仍在，算出的速率成倍偏高
+	t.flows.Clear()
 	sub, err := t.nc.Subscribe("iot.data.>", t.handle)
 	if err != nil {
-		log.Warn().Err(err).Msg("订阅数据流失败")
-		return
+		return fmt.Errorf("订阅数据流失败: %w", err)
 	}
 	// 订阅只用于统计，允许在高负载时丢弃消息而不是拖慢连接
 	_ = sub.SetPendingLimits(100000, 64<<20)
 	t.sub = sub
 	t.subscribed = time.Now()
 	log.Info().Msg("开始统计数据流（无人查询 5 分钟后自动停止）")
+	return nil
 }
 
 // stopIfIdle 超过 idleTimeout 无人查询时退订
@@ -148,10 +157,18 @@ func (t *dataFlowTracker) handle(msg *nats.Msg) {
 	if p.DeviceID != "" {
 		fc.deviceID, fc.key = p.DeviceID, p.Key
 	}
+	if src, ok := p.GetTag("source"); ok {
+		fc.source = src
+	}
 	fc.lastValue = p.Value
 	fc.lastTimestamp = p.Timestamp
 	if !p.Timestamp.IsZero() {
-		fc.latencySum += time.Since(p.Timestamp)
+		sample := float64(time.Since(p.Timestamp).Nanoseconds()) / 1e6
+		if fc.latencyN == 0 {
+			fc.latencyEWMA = sample
+		} else {
+			fc.latencyEWMA = latencyAlpha*sample + (1-latencyAlpha)*fc.latencyEWMA
+		}
 		fc.latencyN++
 	}
 	fc.mu.Unlock()
@@ -165,6 +182,7 @@ func (t *dataFlowTracker) snapshot(now time.Time) {
 		fc.snaps = append(fc.snaps, flowSnapshot{at: now, count: fc.count.Load(), bytes: fc.bytes.Load()})
 		if len(fc.snaps) > t.maxSnaps {
 			fc.snaps = fc.snaps[len(fc.snaps)-t.maxSnaps:]
+			fc.snapsTrimmed = true
 		}
 		fc.mu.Unlock()
 		return true
@@ -183,7 +201,7 @@ func (t *dataFlowTracker) cleanup(now time.Time, retention time.Duration) {
 
 // metrics 计算 window 时间窗口内的速率（窗口早于统计开始时，从统计开始计算）
 func (t *dataFlowTracker) metrics(window time.Duration, now time.Time) []models.DataFlowMetrics {
-	var out []models.DataFlowMetrics
+	out := []models.DataFlowMetrics{}
 	cutoff := now.Add(-window)
 	started := t.subscribedAt()
 	t.flows.Range(func(_, v interface{}) bool {
@@ -192,10 +210,14 @@ func (t *dataFlowTracker) metrics(window time.Duration, now time.Time) []models.
 		if lastSeen.Before(cutoff) {
 			return true
 		}
-		count, bytes := fc.count.Load(), fc.bytes.Load()
 		fc.mu.Lock()
+		count, bytes := fc.count.Load(), fc.bytes.Load()
 		// 基准：窗口起点之前最近的一个快照；没有则从 0 开始（统计开始时间）
 		baseAt, baseCount, baseBytes := started, int64(0), int64(0)
+		if fc.snapsTrimmed {
+			first := fc.snaps[0]
+			baseAt, baseCount, baseBytes = first.at, first.count, first.bytes
+		}
 		for _, s := range fc.snaps {
 			if s.at.After(cutoff) {
 				break
@@ -203,14 +225,14 @@ func (t *dataFlowTracker) metrics(window time.Duration, now time.Time) []models.
 			baseAt, baseCount, baseBytes = s.at, s.count, s.bytes
 		}
 		m := models.DataFlowMetrics{
-			AdapterName:   fc.deviceID,
+			AdapterName:   fc.source, // 适配器类型（来自 source 标签；以前误填为设备 ID）
 			DeviceID:      fc.deviceID,
 			Key:           fc.key,
 			LastValue:     fc.lastValue,
 			LastTimestamp: fc.lastTimestamp,
 		}
 		if fc.latencyN > 0 {
-			m.LatencyMS = float64((fc.latencySum / time.Duration(fc.latencyN)).Nanoseconds()) / 1e6
+			m.LatencyMS = fc.latencyEWMA
 		}
 		fc.mu.Unlock()
 		if elapsed := now.Sub(baseAt).Seconds(); elapsed > 0 {

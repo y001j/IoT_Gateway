@@ -93,16 +93,15 @@ rule_engine:
 southbound:
   adapters:
     - name: mock1
-      type: mock
+      type: test_source
       config:
         name: mock1
-        type: mock
+        type: test_source
         interval: 20ms
         data_points:
           - device_id: sensor-1
             key: temperature
-            min_value: 20
-            max_value: 30
+            value: 25.0
 northbound:
   sinks:
     - name: cloud

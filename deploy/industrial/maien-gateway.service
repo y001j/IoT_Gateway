@@ -1,0 +1,29 @@
+[Unit]
+Description=Maien Relay industrial gateway
+Wants=network.target
+After=network.target maien-recover.service
+Requires=maien-recover.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=30s
+WatchdogSignal=SIGTERM
+TimeoutStartSec=60s
+TimeoutStopSec=30s
+Restart=always
+RestartSec=5s
+User=maien-gateway
+Group=maien-gateway
+WorkingDirectory=/var/lib/maien-gateway
+Environment=IOT_GATEWAY_DATA_DIR=/var/lib/maien-gateway
+ExecStart=/opt/maien-gateway/current/gateway -config /etc/maien-gateway/config.yaml
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/maien-gateway /etc/maien-gateway
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

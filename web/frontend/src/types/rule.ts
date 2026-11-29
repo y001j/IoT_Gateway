@@ -91,7 +91,7 @@ export interface RuleTestResponse {
 }
 
 export type RuleOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'starts_with' | 'ends_with' | 'regex';
-export type ActionType = 'alert' | 'transform' | 'filter' | 'aggregate' | 'forward';
+export type ActionType = 'alert' | 'transform' | 'filter' | 'aggregate' | 'forward' | 'write';
 export type AlertLevel = 'info' | 'warning' | 'error' | 'critical';
 
 // 数据类型定义

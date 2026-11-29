@@ -14,9 +14,7 @@ import (
 
 	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/southbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/composite_mock"
 	_ "github.com/y001j/iot-gateway/internal/southbound/http"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 func TestBaseAdapter(t *testing.T) {
@@ -81,46 +79,6 @@ func waitPoint(t *testing.T, ch chan model.Point, d time.Duration) model.Point {
 		t.Fatalf("超时未收到数据点")
 	}
 	return model.Point{}
-}
-
-func TestMockAdapterProducesDataAndRestarts(t *testing.T) {
-	cfg := `{"name":"m","type":"mock","interval":"20ms","data_points":[{"device_id":"d1","key":"temp","min_value":10,"max_value":20}]}`
-	a, ch := startAdapter(t, "mock", cfg)
-	p := waitPoint(t, ch, 2*time.Second)
-	if p.DeviceID != "d1" || p.Key != "temp" {
-		t.Fatalf("数据点错误: %+v", p)
-	}
-	if v, ok := p.Value.(float64); !ok || v < 10 || v > 20 {
-		t.Fatalf("模拟值超出范围: %v", p.Value)
-	}
-	if err := a.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Start(context.Background(), ch); err != nil {
-		t.Fatalf("停止后应可再次启动: %v", err)
-	}
-	waitPoint(t, ch, 2*time.Second)
-	a.Stop()
-}
-
-func TestCompositeMockDoubleStop(t *testing.T) {
-	cfg := `{"name":"c","type":"composite_mock","interval":"20ms","composite_data_types":[
-		{"device_id":"gps","key":"loc","data_type":"location","location_config":{"start_latitude":39.9,"start_longitude":116.4}}]}`
-	a, ch := startAdapter(t, "composite_mock", cfg)
-	p := waitPoint(t, ch, 2*time.Second)
-	if p.Type != model.TypeLocation {
-		t.Fatalf("应产生位置数据: %+v", p)
-	}
-	if err := a.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	// 以前第二次 Stop 会 close 已关闭的通道而 panic
-	if err := a.Stop(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestHTTPAdapterPollsAndClosesResponses(t *testing.T) {

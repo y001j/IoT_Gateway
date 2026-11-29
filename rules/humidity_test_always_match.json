@@ -1,13 +1,14 @@
 {
-  "id": "humidity_test_always_match", 
+  "id": "humidity_test_always_match",
   "name": "湿度测试规则（总是匹配）",
   "description": "匹配所有湿度数据，用于测试规则引擎",
   "enabled": false,
   "priority": 200,
+  "version": 4,
   "conditions": {
     "type": "simple",
     "field": "key",
-    "operator": "eq", 
+    "operator": "eq",
     "value": "humidity"
   },
   "actions": [
@@ -18,5 +19,7 @@
         "message": "湿度数据: 设备{{.DeviceID}} = {{.Value}}%"
       }
     }
-  ]
+  ],
+  "created_at": "2026-11-27T00:11:11.814317+09:00",
+  "updated_at": "2026-11-27T02:47:38.065637+09:00"
 }

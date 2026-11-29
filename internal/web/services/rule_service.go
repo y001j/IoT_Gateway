@@ -273,9 +273,6 @@ func (s *ruleService) DisableRule(id string) error {
 // ErrRuleStatsUnavailable 规则级执行统计尚未实现
 var ErrRuleStatsUnavailable = errors.New("规则执行统计和历史暂不支持，请使用网关 /metrics 中的规则引擎指标")
 
-// supportedActionTypes 规则引擎内置的动作类型
-var supportedActionTypes = map[string]bool{"alert": true, "transform": true, "filter": true, "aggregate": true, "forward": true}
-
 // ValidateRule 验证规则：使用规则引擎自身的校验（rules.ValidateRule），保证与加载/求值语义一致。
 // 以前这里另写了一套校验，要求条件必须写明 type，导致通过本接口创建的规则（不带 type）测试时必然失败。
 func (s *ruleService) ValidateRule(rule *models.Rule) (*models.RuleValidationResponseExtended, error) {
@@ -307,9 +304,10 @@ func (s *ruleService) ValidateRule(rule *models.Rule) (*models.RuleValidationRes
 	if err := rules.ValidateRule(&rules.Rule{ID: id, Name: rule.Name, Conditions: cond, Actions: actions}); err != nil {
 		fail(err.Error())
 	}
+	// 动作类型和配置由 rules.ValidateRule 校验（与规则加载时一致），这里只补充提示
 	for i, a := range rule.Actions {
-		if a.Type != "" && !supportedActionTypes[a.Type] {
-			fail(fmt.Sprintf("动作 %d: 不支持的动作类型 %s", i+1, a.Type))
+		if a.Type == "write" {
+			response.Warnings = append(response.Warnings, fmt.Sprintf("动作 %d: 写入动作会直接控制现场设备，请确认条件和写入值", i+1))
 		}
 		if a.Type == "alert" {
 			if msg, _ := a.Config["message"].(string); msg == "" {

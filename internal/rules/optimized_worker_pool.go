@@ -160,8 +160,17 @@ func (p *OptimizedWorkerPool) shardFor(task RuleTask) int {
 	return int(h % uint32(p.numWorkers)) // #nosec G115 -- numWorkers 为正数且远小于 2^32
 }
 
+// taskCount 任务包含的规则数（统计按规则计数）
+func taskCount(task RuleTask) int64 {
+	if task.Rules != nil {
+		return int64(len(task.Rules))
+	}
+	return 1
+}
+
 // SubmitTask 提交任务。返回 false 表示任务被丢弃（工作池已停止或队列持续满）。
 func (p *OptimizedWorkerPool) SubmitTask(task RuleTask) bool {
+	n := taskCount(task)
 	if p.stopped.Load() {
 		return false
 	}
@@ -169,7 +178,7 @@ func (p *OptimizedWorkerPool) SubmitTask(task RuleTask) bool {
 
 	select {
 	case q <- task:
-		atomic.AddInt64(&p.totalTasks, 1)
+		atomic.AddInt64(&p.totalTasks, n)
 		return true
 	default:
 	}
@@ -179,20 +188,22 @@ func (p *OptimizedWorkerPool) SubmitTask(task RuleTask) bool {
 		defer timer.Stop()
 		select {
 		case q <- task:
-			atomic.AddInt64(&p.totalTasks, 1)
+			atomic.AddInt64(&p.totalTasks, n)
 			return true
 		case <-timer.C:
 		case <-p.ctx.Done():
 		}
 	}
 
-	dropped := atomic.AddInt64(&p.droppedTasks, 1)
+	dropped := atomic.AddInt64(&p.droppedTasks, n)
 	now := time.Now().UnixNano()
 	last := atomic.LoadInt64(&p.lastDropLog)
 	if now-last > int64(10*time.Second) && atomic.CompareAndSwapInt64(&p.lastDropLog, last, now) {
 		ruleID := ""
 		if task.Rule != nil {
 			ruleID = task.Rule.ID
+		} else if len(task.Rules) > 0 {
+			ruleID = task.Rules[0].ID
 		}
 		log.Warn().Str("rule_id", ruleID).Str("device_id", task.Point.DeviceID).
 			Int64("dropped_total", dropped).Msg("规则引擎工作池队列已满，任务被丢弃")
@@ -221,37 +232,56 @@ func (p *OptimizedWorkerPool) worker(workerID int) {
 	}
 }
 
-func (p *OptimizedWorkerPool) runTask(workerID int, task RuleTask) {
-	start := time.Now()
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = errPanic(r)
-				log.Error().Interface("panic", r).Int("worker_id", workerID).Msg("规则处理发生panic")
-			}
-		}()
-		if p.process != nil {
-			err = p.process(task)
+// runOne 处理一条规则，规则处理 panic 不影响同一任务中的其他规则
+func (p *OptimizedWorkerPool) runOne(workerID int, task RuleTask) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errPanic(r)
+			log.Error().Interface("panic", r).Int("worker_id", workerID).Msg("规则处理发生panic")
 		}
 	}()
-	d := time.Since(start)
+	if p.process != nil {
+		err = p.process(task)
+	}
+	return err
+}
 
-	if err != nil {
-		atomic.AddInt64(&p.failedTasks, 1)
+func (p *OptimizedWorkerPool) runTask(workerID int, task RuleTask) {
+	start := time.Now()
+	var failed, ok int64
+	if task.Rules != nil {
+		for _, r := range task.Rules {
+			if p.runOne(workerID, RuleTask{Rule: r, Point: task.Point}) != nil {
+				failed++
+			} else {
+				ok++
+			}
+		}
+	} else if p.runOne(workerID, task) != nil {
+		failed++
 	} else {
-		atomic.AddInt64(&p.completedTasks, 1)
+		ok++
+	}
+	n := failed + ok
+	if n == 0 {
+		return
+	}
+	// 平均延迟按规则计算
+	d := time.Since(start) / time.Duration(n)
+
+	if failed > 0 {
+		atomic.AddInt64(&p.failedTasks, failed)
+	}
+	if ok > 0 {
+		atomic.AddInt64(&p.completedTasks, ok)
 	}
 	old := atomic.LoadInt64(&p.avgLatency)
 	atomic.StoreInt64(&p.avgLatency, (old*7+d.Nanoseconds()*3)/10)
 
 	p.statsLock.Lock()
 	ws := &p.workerStats[workerID]
-	if err != nil {
-		ws.TasksFailed++
-	} else {
-		ws.TasksProcessed++
-	}
+	ws.TasksFailed += failed
+	ws.TasksProcessed += ok
 	ws.LastTaskTime = time.Now()
 	ws.QueueLength = len(p.workerQueues[workerID])
 	ws.IsIdle = ws.QueueLength == 0

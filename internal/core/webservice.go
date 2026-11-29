@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +35,7 @@ type WebService struct {
 type WebConfig struct {
 	Enabled bool              `mapstructure:"enabled"`
 	Port    int               `mapstructure:"port"`
+	Host    string            `mapstructure:"host"`
 	Auth    models.AuthConfig `mapstructure:"auth"`
 	CORS    struct {
 		AllowedOrigins []string `mapstructure:"allowed_origins"`
@@ -52,7 +55,7 @@ func NewWebService(viper *viper.Viper, pluginMgr *plugin.Manager, ruleMgr rules.
 	}
 
 	// 确保数据目录存在
-	dataDir := "./data"
+	dataDir := services.DataDir()
 	// 数据目录包含用户库和 JWT 密钥，不允许其他用户列出
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %w", err)
@@ -78,10 +81,11 @@ func NewWebService(viper *viper.Viper, pluginMgr *plugin.Manager, ruleMgr rules.
 	}
 
 	// 创建地址
-	addr := fmt.Sprintf(":%d", config.Port)
-	if config.Port == 0 {
-		addr = ":8081"
+	port := config.Port
+	if port == 0 {
+		port = 8081
 	}
+	addr := net.JoinHostPort(config.Host, strconv.Itoa(port))
 
 	return &WebService{
 		services: svc,
@@ -98,6 +102,18 @@ func NewWebService(viper *viper.Viper, pluginMgr *plugin.Manager, ruleMgr rules.
 // SetOpsHandler 设置网关运维接口（/health、/metrics、/info、/storage），在 Start 之前调用
 func (ws *WebService) SetOpsHandler(h http.Handler) {
 	ws.opsHandler = h
+}
+
+// SetHealthProvider 注入网关组件健康状态的来源
+func (ws *WebService) SetHealthProvider(fn func() (string, []models.Check)) {
+	if ws.services == nil {
+		return
+	}
+	if s, ok := ws.services.System.(interface {
+		SetHealthProvider(func() (string, []models.Check))
+	}); ok {
+		s.SetHealthProvider(fn)
+	}
 }
 
 // SetRuleEngineService 设置规则引擎服务的引用
@@ -149,30 +165,22 @@ func (ws *WebService) Start(ctx context.Context) error {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.SetupRoutes(router, ws.services, ws.natsConn, api.RouteOptions{AllowedOrigins: ws.config.CORS.AllowedOrigins, OpsHandler: ws.opsHandler})
+	api.SetupRoutes(router, ws.services, ws.natsConn, api.RouteOptions{AllowedOrigins: ws.config.CORS.AllowedOrigins, OpsHandler: ws.opsHandler, BuildVersion: BuildVersion})
 
 	// 设置路由到服务器
 	ws.server.Handler = router
 
-	log.Info().Str("addr", ws.server.Addr).Msg("Starting web service")
-
+	listener, err := net.Listen("tcp", ws.server.Addr)
+	if err != nil {
+		_ = ws.services.Close()
+		return fmt.Errorf("Web 服务监听失败: %w", err)
+	}
 	go func() {
-		log.Info().Str("addr", ws.server.Addr).Msg("Web服务HTTP服务器正在启动...")
-		if err := ws.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := ws.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Error().Err(err).Str("addr", ws.server.Addr).Msg("Web server failed")
-		} else {
-			log.Info().Str("addr", ws.server.Addr).Msg("Web服务HTTP服务器已停止")
 		}
 	}()
-
-	// 等待一小段时间让服务器启动
-	time.Sleep(100 * time.Millisecond)
-
-	log.Info().Str("addr", ws.server.Addr).Msg("Web service started successfully")
-	log.Info().Msg("Web服务已成功启动，可以通过以下地址访问:")
-	log.Info().Msgf("  - 管理界面: http://localhost%s", ws.server.Addr)
-	log.Info().Msgf("  - API文档: http://localhost%s/api/v1/swagger", ws.server.Addr)
-	log.Info().Msgf("  - WebSocket: ws://localhost%s/ws", ws.server.Addr)
+	log.Info().Str("addr", listener.Addr().String()).Msg("Web 服务已就绪")
 
 	return nil
 }

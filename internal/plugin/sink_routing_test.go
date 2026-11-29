@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/northbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
+
 	"github.com/y001j/iot-gateway/internal/testutil"
 )
 
@@ -177,10 +177,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestSinkSubscriptionsEndToEnd(t *testing.T) {
 	_, nc := testutil.StartNATS(t)
 	v := viper.New()
-	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m", "type": "mock",
-		"config": map[string]interface{}{"name": "m", "type": "mock", "interval": "20ms", "data_points": []interface{}{
-			map[string]interface{}{"device_id": "d1", "key": "temp", "min_value": 1.0, "max_value": 2.0},
-			map[string]interface{}{"device_id": "d2", "key": "hum", "min_value": 1.0, "max_value": 2.0}}}}})
+	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m", "type": "test_source",
+		"config": map[string]interface{}{"name": "m", "type": "test_source", "interval": "20ms", "data_points": []interface{}{
+			map[string]interface{}{"device_id": "d1", "key": "temp", "value": 1.5},
+			map[string]interface{}{"device_id": "d2", "key": "hum", "value": 1.5}}}}})
 	v.Set("northbound.sinks", []interface{}{
 		map[string]interface{}{"name": "raw_d1", "type": "test_recording", "filter": map[string]interface{}{"devices": []interface{}{"d1"}}},
 		map[string]interface{}{"name": "rules_only", "type": "test_recording", "subscriptions": []interface{}{"iot.rules.>"},
@@ -267,4 +267,26 @@ func TestSubscriptionFeedWithoutBus(t *testing.T) {
 		t.Fatal("没有 NATS 连接应报错")
 	}
 	m.removeFeed("nope") // 不存在时不报错
+}
+
+func TestRepoRuleOutputUsesDirectSubscription(t *testing.T) {
+	v := viper.New()
+	v.SetConfigFile("../../config.yaml")
+	if err := v.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := v.Get("northbound.sinks").([]interface{})
+	for _, item := range items {
+		cfg, ok := item.(map[string]interface{})
+		if !ok || cfg["name"] != "rule_output_processor" {
+			continue
+		}
+		routing, err := parseSinkRouting(cfg)
+		if cfg["type"] != "console" || err != nil || routing.Raw || len(routing.Subs) != 1 ||
+			routing.Subs[0].Subject != "iot.rules.>" || routing.Subs[0].DataType != "rule" {
+			t.Fatalf("unexpected rule output routing: %v, %+v, %v", cfg["type"], routing, err)
+		}
+		return
+	}
+	t.Fatal("rule_output_processor configuration is missing")
 }

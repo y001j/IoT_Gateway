@@ -1,214 +1,151 @@
-# Plugin Manager 设计文档
+# 插件管理器
 
-> 版本：v1.1 &nbsp;&nbsp; 作者：IoT Gateway Team  &nbsp;&nbsp; 日期：2025-08-14
+`internal/plugin` 管理南向适配器（采集数据）和北向连接器（输出数据）的实例，并负责把采集到的数据分发给连接器和 NATS。
 
-## 1. 目标
-负责 IoT Gateway 插件的生命周期管理，主要支持内置（Builtin）和 ISP Sidecar 两种插件类型，为 Southbound `Adapter` 与 Northbound `Sink` 提供统一的加载和管理机制。实现热发现、加载、卸载、升级，并向 Core Runtime 注册可用服务。
+## 1. 实例和插件类型
 
-## 2. 功能点
-1. **插件目录监听**：监控 `./plugins/`，新增/修改/删除 事件触发对应操作。
-2. **插件元信息**：`plugin.json` 描述名称、版本、类型(adapter/sink)、入口、依赖、schema 等。
-3. **加载机制**：
-   - **Builtin**：内置在主程序中的插件，通过 `builtin://` 协议标识，直接注册到插件管理器。
-   - **ISP Sidecar**：基于 ISP (IoT Sidecar Protocol) 协议的独立进程插件，支持跨语言实现。
-   - **可扩展协议**：架构支持添加新的插件协议类型。
-4. **注册表**：维护全局 `Adapters`、`Sinks` map，为 Core Runtime / Rule Engine 查找。
-5. **热升级**：新版本放入目录 → 标记 old 为 draining → 新实例 ready → 关闭 old。
-6. **错误隔离**：加载失败不影响主进程，错误记录并报警。
+**实例**是 `config.yaml` 中 `southbound.adapters` / `northbound.sinks` 的一项，按 `name` 区分；`type` 决定使用哪个插件：
 
-## 3. 数据结构与接口
-```go
-// 插件元信息
-package plugin
-
-type Meta struct {
-    Name    string `json:"name"`
-    Version string `json:"version"`
-    Type    string `json:"type"`   // adapter | sink
-    Mode    string `json:"mode"`   // builtin | isp-sidecar | 可扩展
-    Entry   string `json:"entry"`  // builtin:// 或 可执行文件路径
-}
-
-// Manager
-package plugin
-
-func NewManager(dir string, bus bus.Bus) *Manager
-
-type Manager struct {
-    Adapters map[string]southbound.Adapter
-    Sinks    map[string]northbound.Sink
-}
-
-// Watch loop
-func (m *Manager) Start(ctx context.Context) error
+```yaml
+southbound:
+  adapters:
+    - name: plc_line1          # 实例名：Web 插件页面、启停接口、指标都按它区分
+      type: modbus             # 插件类型
+      enabled: true            # false 时网关启动时不创建，可以在 Web 页面手动启动
+      config: { ... }          # 交给插件的配置
 ```
 
-## 4. 插件类型
+插件配置有两种写法：嵌套在 `config` 中（如上），或者不写 `config`、直接写在实例这一层（连接器的特有参数放在 `params` 中，参考 `config.yaml` 中的示例）。
 
-### 4.1 Builtin 插件
-内置在主程序中的插件，提供核心功能和高性能实现。
+**内置插件**编译在网关里，在各自包的 `init()` 中注册：
 
-**特征**:
-- 编译时集成到主程序
-- 无进程间通信开销
-- 通过 `builtin://` 协议标识
-- 适用于核心功能或高性能场景
+| 南向适配器 | 说明 |
+|---|---|
+| `modbus` | Modbus TCP/RTU，多从站、按位、字符串、写入，见 [Modbus 适配器](modbus_adapter.md) |
+| `mqtt_sub` | 订阅外部 MQTT broker |
+| `http` | 轮询 HTTP 接口，按 JSON 路径取值 |
 
-**配置示例**:
+| 北向连接器 | 说明 |
+|---|---|
+| `influxdb` | InfluxDB 2.x |
+| `redis` | Redis（Pipeline 批量写入） |
+| `mqtt` | 发布到 MQTT broker |
+| `jetstream` | 发布到 NATS JetStream 流 |
+| `websocket` | WebSocket 推送 |
+| `console` | 打印到日志 |
+| `nats_subscriber` | 兼容已有配置。新增实例直接在目标连接器配置 `subscriptions` |
+
+新增内置插件时，在 `internal/southbound/<名称>` 或 `internal/northbound/<名称>` 中实现接口并调用 `southbound.Register` / `northbound.Register`，**还必须在 `cmd/gateway/main.go` 中添加空白导入**，否则不会被注册。
+
+**外部插件**：网关启动时扫描 `gateway.plugins_dir`（默认 `./plugins`）下的插件描述文件，以 sidecar 进程方式运行，通过 ISP 协议通信，见 [ISP 协议](isp_architecture.md)：
+
 ```json
 {
-  "name": "mock-adapter",
+  "name": "modbus-sensor",
   "version": "1.0.0",
   "type": "adapter",
-  "mode": "builtin",
-  "entry": "builtin://mock"
-}
-```
-
-**支持的内置插件**:
-- `mock`: 模拟设备适配器，用于测试和开发
-- 其他内置插件可通过代码扩展
-
-### 4.2 ISP Sidecar 插件
-基于 ISP (IoT Sidecar Protocol) 协议的独立进程插件。
-
-**特征**:
-- 独立进程运行，语言无关
-- 基于 TCP + JSON 的简单协议
-- 支持热插拔和故障隔离
-- 支持 Python, Node.js, Java, C++ 等语言
-
-**协议定义**:
-```json
-{
-  "type": "CONFIG|DATA|STATUS|HEARTBEAT|RESPONSE",
-  "id": "message-id",
-  "timestamp": 1640995200000,
-  "payload": { }
-}
-```
-
-**配置示例**:
-```json
-{
-  "name": "modbus-sidecar",
-  "version": "1.0.0", 
-  "type": "adapter",
   "mode": "isp-sidecar",
-  "entry": "./modbus-sidecar/main.exe"
+  "entry": "modbus-sidecar/modbus-sidecar.exe",
+  "isp_port": 62000
 }
 ```
 
-### 4.3 协议扩展性
-Plugin Manager 采用可扩展架构，支持添加新的插件协议：
+## 2. 接口
 
-**扩展方式**:
-1. 实现新的加载器函数
-2. 在 `loader.go` 中注册新协议
-3. 添加对应的配置验证逻辑
+```go
+// 南向适配器
+type Adapter interface {
+    Name() string
+    Init(cfg json.RawMessage) error
+    Start(ctx context.Context, ch chan<- model.Point) error // 采集到的数据写入 ch
+    Stop() error
+}
 
-**示例扩展**:
-- WebAssembly (WASM) 插件
-- Docker 容器插件 
-- HTTP API 插件
+// 北向连接器
+type Sink interface {
+    Name() string
+    Init(cfg json.RawMessage) error
+    Start(ctx context.Context) error
+    Publish(batch []model.Point) error
+    Stop() error
+}
+```
 
-## 5. ISP 协议详细说明
+可选接口：
 
-### 消息类型
-- **CONFIG**: 配置消息，Gateway向Sidecar发送配置信息
-- **DATA**: 数据消息，Sidecar向Gateway发送采集的数据  
-- **STATUS**: 状态查询消息
-- **HEARTBEAT**: 心跳保活消息
-- **RESPONSE**: 响应消息，用于请求/响应匹配
+- `southbound.Writer`：支持写入（反向控制），见 [Modbus 适配器](modbus_adapter.md#写入反向控制)。
+- `northbound.BatchWriter`：断网续传模式下按批写入并确认；`northbound.HealthChecker`：目标不健康时暂停补发。
+- 公共逻辑在 `southbound/base_adapter.go`（健康状态、指标、`SafeSendDataPoint`）和 `northbound/base.go`。值转换用 `northbound.NormalizeValue` / `ToFloat64`，时间戳用 `northbound.PointTime(point)`（采集时间）。
 
-### 数据流程
-1. **连接建立**: Gateway作为客户端连接Sidecar的TCP服务器
-2. **配置下发**: Gateway发送CONFIG消息配置Sidecar
-3. **数据采集**: Sidecar周期性发送DATA消息
-4. **心跳保活**: 双向HEARTBEAT消息维持连接
-5. **状态监控**: Gateway可查询Sidecar状态
+## 3. 数据管道
 
-## 6. 目录结构
+```
+适配器 ──► dataChan ──► runPipeline（按 batch_size / flush_interval 组批）
+                              │
+              ┌───────────────┼──────────────────────────┐
+              ▼               ▼                          ▼
+   每个连接器的分发器     NATS iot.data.<设备>.<键>     本地暂存 IOT_RAW（storage.enabled）
+   （深拷贝、独立队列）    （规则引擎订阅）               └─► 缓冲连接器的 SinkRunner（断网续传）
+```
+
+- 每个连接器有独立的有界队列和写入协程（`dispatcher.go`）。队列满时丢弃并计数，慢的连接器不会阻塞管道和其他连接器。
+- 开启 `buffer.enabled` 的连接器不走分发器，由 `SinkRunner` 从持久化流读取：目标不可用时数据留在本地磁盘，恢复后按原顺序补发，见 [本地暂存](design_local_storage.md)。
+- 主题用 `model.DataSubject` 构造，设备 ID 和键中的 `.`、`*`、`>`、空白会被转义。
+
+管道参数：
+
+```yaml
+gateway:
+  pipeline:
+    batch_size: 100          # 每批最多多少个点
+    flush_interval: "50ms"   # 不满一批时最长等待
+    channel_size: 10000      # 适配器到管道的通道长度
+    sink_queue_size: 256     # 每个连接器分发队列的批数
+```
+
+### 连接器接收哪些数据
+
+默认只接收原始采集数据。配置 `subscriptions` 可以接收规则结果、告警，`filter` 按设备和数据键过滤（`sink_routing.go`）：
+
+```yaml
+northbound:
+  sinks:
+    - name: influx_main
+      type: influxdb
+      subscriptions: ["iot.data.>", "iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]
+      filter:
+        devices: ["temp_*"]
+        keys: ["temperature"]
+      config: { ... }
+```
+
+详见 [NATS 消息总线](nats_architecture.md#3-连接器订阅)。
+
+## 4. 运行时管理
+
+| 操作 | 方式 |
+|---|---|
+| 查看实例状态 | Web 插件页面；`GET /api/v1/plugins`；`/health` 的 `plugins` 组件 |
+| 启动、停止、重启实例 | Web 插件页面；`POST /api/v1/plugins/:name/start|stop|restart`（operator） |
+| 新增内置实例 | 管理员在 Web 插件页面点「新增实例」，选择类别和插件类型，填写名称、连接参数和点位。保存后立即出现在列表中，可以按需启动 |
+| 修改实例配置 | Web 插件页面；`PUT /api/v1/plugins/:name/config`（admin）。校验通过后只替换 `config.yaml` 中该实例一项（注释保留），`******` 占位的敏感字段沿用原值，运行中的实例用新配置重启，失败则回滚 |
+| 缓冲连接器运维 | Web 历史数据页面；`POST /api/v1/storage/sinks/:name/pause|resume|skip|replay`（admin） |
+| 写入设备 | Web 设备管理页面；`POST /api/v1/control/write`（管理员或已授权的操作员）；规则的 `write` 动作 |
+
+创建内置实例时，页面通过 `GET /api/v1/plugin-types` 获取可新建实例的内置类型，再通过 `POST /api/v1/plugins` 保存。这两个接口要求管理员权限。创建请求包含 `kind`（`adapter` 或 `sink`）、`type`、`name` 和 `settings`。例如，`settings` 可以包含适配器的 `config` 或连接器的 `params`、`subscriptions` 等配置。
+
+新实例写入网关当前使用的 YAML 配置文件，默认停用，无需重启网关。名称在南向、北向和外部插件之间必须唯一。保存时校验配置，设备和目标系统的连接在手动启动时建立。外部插件仍由网关扫描插件目录发现。
+
+## 5. 文件
+
 ```
 internal/plugin/
-    ├── manager.go           // 插件管理器主逻辑
-    ├── loader.go           // 插件加载器
-    ├── isp_client.go       // ISP协议客户端
-    ├── isp_protocol.go     // ISP协议定义
-    ├── isp_adapter_proxy.go // ISP适配器代理
-    └── plugin_init.go      // 插件初始化
-plugins/
-    ├── modbus-sidecar.json // ISP插件配置示例
-    └── README.md           // 插件开发规范
+    manager.go          // 实例初始化、启停、管道
+    dispatcher.go       // 每个连接器的分发队列
+    sink_routing.go     // 连接器 subscriptions / filter
+    instances.go        // 实例状态（Web、/health、指标使用）
+    instance_config.go  // 在线创建和修改实例配置
+    control.go          // 写入路由、NATS 写入命令（gateway.commands）
+    loader.go           // 外部插件扫描和 sidecar 进程
+    isp_*.go            // ISP 协议客户端和适配器代理
 ```
-
-## 7. 配置示例
-
-### Gateway 配置
-```yaml
-plugins:
-  dir: ./plugins
-  allow_types: ["adapter", "sink"]
-  allow_modes: ["builtin", "isp-sidecar"]
-```
-
-### Builtin 插件配置
-```json
-{
-  "name": "mock-adapter",
-  "version": "1.0.0",
-  "type": "adapter",
-  "mode": "builtin", 
-  "entry": "builtin://mock",
-  "description": "Mock adapter for testing"
-}
-```
-
-### ISP Sidecar 插件配置
-```json
-{
-  "name": "modbus-sidecar",
-  "version": "1.0.0",
-  "type": "adapter",
-  "mode": "isp-sidecar",
-  "entry": "./modbus-sidecar/main.exe",
-  "config": {
-    "address": "localhost:50052",
-    "timeout_ms": 5000,
-    "retry_count": 3
-  }
-}
-```
-
-## 8. 测试
-- 使用 mock 插件验证 Builtin 插件加载机制
-- 使用 modbus-sidecar 验证 ISP 协议通信
-- 集成测试覆盖插件生命周期管理
-- 在不同平台测试插件兼容性
-
-## 9. 平台兼容性
-| 插件类型 | Linux | macOS | Windows | 备注 |
-|---------|-------|-------|--------|------|
-| Builtin | ✅ | ✅ | ✅ | 无兼容性问题 |
-| ISP Sidecar | ✅ | ✅ | ✅ | 基于TCP协议，跨平台 |
-
-## 10. 开发指南
-
-### 开发 Builtin 插件
-1. 实现 `southbound.Adapter` 或 `northbound.Sink` 接口
-2. 在 `loader.go` 中注册新的内置插件
-3. 创建对应的工厂函数
-
-### 开发 ISP Sidecar 插件
-1. 实现 ISP 协议的 TCP 服务器
-2. 处理 CONFIG、STATUS、HEARTBEAT 消息
-3. 周期性发送 DATA 消息
-4. 创建插件配置 JSON 文件
-
-### 扩展新协议
-1. 在 `Meta` 结构中添加新的 `mode` 类型
-2. 实现对应的加载函数
-3. 在 `loader.go` 中添加加载逻辑
-4. 添加配置验证和错误处理
-
----

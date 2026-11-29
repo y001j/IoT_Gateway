@@ -65,6 +65,8 @@ database:
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 在首次读取缓存快照前设置哨兵值。
+	rt.GetMetrics().UpdateConnectionMetrics(0, 12, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := rt.Start(ctx); err != nil {
@@ -132,6 +134,24 @@ database:
 	if m := rt.GetMetrics(); m == nil || m.GetMetrics() == nil {
 		t.Fatal("运行时应提供指标")
 	}
+	// Web 系统指标必须引用同一份网关运行时快照。
+	req, _ = http.NewRequest("GET", base+"/api/v1/system/status", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Data.Token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var systemMetrics struct {
+		Data struct {
+			TotalConnections int64 `json:"total_connections"`
+		} `json:"data"`
+	}
+	decodeErr := json.NewDecoder(resp.Body).Decode(&systemMetrics)
+	resp.Body.Close()
+	if decodeErr != nil || resp.StatusCode != 200 || systemMetrics.Data.TotalConnections != 12 {
+		t.Fatalf("Web 系统指标未读取运行时快照: status=%d, response=%+v, err=%v", resp.StatusCode, systemMetrics, decodeErr)
+	}
+
 	resp, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/metrics", gwPort))
 	if err != nil {
 		t.Fatal(err)

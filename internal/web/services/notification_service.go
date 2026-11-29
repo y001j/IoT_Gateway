@@ -2,17 +2,18 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
-	"mime"
 	"net/http"
-	"net/smtp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/y001j/iot-gateway/internal/notify"
 	"github.com/y001j/iot-gateway/internal/web/models"
 )
 
@@ -20,7 +21,11 @@ import (
 type notificationService struct {
 	alertService AlertService
 	httpClient   *http.Client
+	sem          chan struct{} // 同时发送的通知数上限
 }
+
+// maxConcurrentNotifications 同时发送的通知数上限
+const maxConcurrentNotifications = 8
 
 // NewNotificationService 创建通知服务
 func NewNotificationService(alertService AlertService) NotificationService {
@@ -29,13 +34,91 @@ func NewNotificationService(alertService AlertService) NotificationService {
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
+		sem: make(chan struct{}, maxConcurrentNotifications),
 	}
+}
+
+// explicitChannels 告警指定的通知渠道（规则 alert 动作的 notify，保存在 Data["notify_channels"]）
+func explicitChannels(alert *models.Alert) map[string]bool {
+	out := map[string]bool{}
+	switch v := alert.Data["notify_channels"].(type) {
+	case []string:
+		for _, s := range v {
+			out[s] = true
+		}
+	case []interface{}:
+		for _, e := range v {
+			if s, ok := e.(string); ok {
+				out[s] = true
+			}
+		}
+	}
+	return out
+}
+
+// selectChannels 选择要发送的渠道：告警指定的渠道（ID 或名称），以及级别达到 min_level 的渠道；
+// 告警解决时只发送开启了 notify_resolved 的渠道
+func selectChannels(channels []models.NotificationChannel, alert *models.Alert, event string) []models.NotificationChannel {
+	explicit := explicitChannels(alert)
+	var out []models.NotificationChannel
+	for _, ch := range channels {
+		if !ch.Enabled {
+			continue
+		}
+		want := explicit[ch.ID] || explicit[ch.Name] ||
+			(ch.MinLevel != "" && levelRank(alert.Level) >= levelRank(ch.MinLevel))
+		if event == "resolved" && !ch.NotifyResolved {
+			want = false
+		}
+		if want {
+			out = append(out, ch)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+// NotifyAlert 按渠道配置发送通知，并把每个渠道的结果记录到告警上。event 为 created 或 resolved
+func (s *notificationService) NotifyAlert(alert models.Alert, event string) {
+	channels, err := s.alertService.DeliveryChannels()
+	if err != nil {
+		log.Warn().Err(err).Msg("获取通知渠道失败")
+		return
+	}
+	targets := selectChannels(channels, &alert, event)
+	if len(targets) == 0 {
+		return
+	}
+	msg := alert
+	if event == "resolved" {
+		msg.Title = "[已恢复] " + alert.Title
+	}
+	var wg sync.WaitGroup
+	for _, ch := range targets {
+		ch := ch
+		wg.Add(1)
+		s.sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-s.sem }()
+			err := s.sendToChannel(&ch, &msg)
+			rec := models.NotificationRecord{ChannelID: ch.ID, ChannelName: ch.Name, Event: event, Success: err == nil, SentAt: time.Now()}
+			if err != nil {
+				rec.Error = err.Error()
+				log.Warn().Err(err).Str("alert_id", alert.ID).Str("channel", ch.Name).Str("event", event).Msg("发送告警通知失败")
+			} else {
+				log.Info().Str("alert_id", alert.ID).Str("channel", ch.Name).Str("event", event).Msg("告警通知已发送")
+			}
+			s.alertService.RecordNotification(alert.ID, rec)
+		}()
+	}
+	wg.Wait()
 }
 
 // SendNotification 发送通知
 func (s *notificationService) SendNotification(channelID string, alert *models.Alert) error {
-	// 获取通知渠道配置
-	channels, err := s.alertService.GetNotificationChannels()
+	// 获取通知渠道的完整配置（GetNotificationChannels 返回的敏感字段已打码，不能用于发送）
+	channels, err := s.alertService.DeliveryChannels()
 	if err != nil {
 		return fmt.Errorf("获取通知渠道失败: %w", err)
 	}
@@ -55,8 +138,11 @@ func (s *notificationService) SendNotification(channelID string, alert *models.A
 	if !channel.Enabled {
 		return fmt.Errorf("通知渠道 %s 已禁用", channelID)
 	}
+	return s.sendToChannel(channel, alert)
+}
 
-	// 根据渠道类型发送通知
+// sendToChannel 按渠道类型发送
+func (s *notificationService) sendToChannel(channel *models.NotificationChannel, alert *models.Alert) error {
 	switch channel.Type {
 	case "email":
 		return s.sendEmailNotification(channel, alert)
@@ -73,67 +159,14 @@ func (s *notificationService) SendNotification(channelID string, alert *models.A
 	}
 }
 
-// sendEmailNotification 发送邮件通知
+// sendEmailNotification 发送邮件通知（SMTP 配置见 notify.EmailConfigFromMap，支持 465 端口 SSL 和 STARTTLS）
 func (s *notificationService) sendEmailNotification(channel *models.NotificationChannel, alert *models.Alert) error {
-	config := channel.Config
-
-	// 解析配置
-	smtpHost, _ := config["smtp_host"].(string)
-	smtpPort, _ := config["smtp_port"].(float64)
-	username, _ := config["username"].(string)
-	password, _ := config["password"].(string)
-	from, _ := config["from"].(string)
-
-	recipients, ok := config["recipients"].([]interface{})
-	if !ok {
-		return fmt.Errorf("邮件收件人配置错误")
+	cfg, err := notify.EmailConfigFromMap(channel.Config)
+	if err != nil {
+		return err
 	}
-
-	// 转换收件人列表
-	var toList []string
-	for _, recipient := range recipients {
-		if email, ok := recipient.(string); ok {
-			toList = append(toList, email)
-		}
-	}
-
-	if len(toList) == 0 {
-		return fmt.Errorf("没有有效的邮件收件人")
-	}
-
-	// 构建邮件内容（主题按 RFC 2047 编码，以前中文主题直接写入邮件头）
-	subject := mime.QEncoding.Encode("utf-8", fmt.Sprintf("[%s] %s", strings.ToUpper(alert.Level), alert.Title))
-	body := s.buildEmailBody(alert)
-
-	// 构建邮件消息
-	msg := []byte(fmt.Sprintf(
-		"From: %s\r\n"+
-			"To: %s\r\n"+
-			"Subject: %s\r\n"+
-			"Content-Type: text/html; charset=UTF-8\r\n"+
-			"\r\n"+
-			"%s\r\n",
-		from,
-		strings.Join(toList, ","),
-		subject,
-		body,
-	))
-
-	// 发送邮件
-	auth := smtp.PlainAuth("", username, password, smtpHost)
-	addr := fmt.Sprintf("%s:%.0f", smtpHost, smtpPort)
-
-	if err := smtp.SendMail(addr, auth, from, toList, msg); err != nil {
-		return fmt.Errorf("发送邮件失败: %w", err)
-	}
-
-	log.Info().
-		Str("channel_id", channel.ID).
-		Str("alert_id", alert.ID).
-		Strs("recipients", toList).
-		Msg("邮件通知发送成功")
-
-	return nil
+	subject := fmt.Sprintf("[%s] %s", strings.ToUpper(alert.Level), alert.Title)
+	return notify.SendEmail(context.Background(), cfg, subject, s.buildEmailBody(alert))
 }
 
 // sendWebhookNotification 发送Webhook通知
@@ -213,74 +246,14 @@ func (s *notificationService) sendWebhookNotification(channel *models.Notificati
 	return nil
 }
 
-// sendSMSNotification 发送短信通知（示例实现）
+// sendSMSNotification 通过短信网关发送（配置见 notify.SMSConfigFromMap）
 func (s *notificationService) sendSMSNotification(channel *models.NotificationChannel, alert *models.Alert) error {
-	config := channel.Config
-
-	// 这里是示例实现，实际应该集成具体的短信服务提供商
-	apiKey, _ := config["api_key"].(string)
-	apiSecret, _ := config["api_secret"].(string)
-	serviceURL, _ := config["service_url"].(string)
-
-	phoneNumbers, ok := config["phone_numbers"].([]interface{})
-	if !ok {
-		return fmt.Errorf("短信收件人配置错误")
+	cfg, err := notify.SMSConfigFromMap(channel.Config)
+	if err != nil {
+		return err
 	}
-
-	// 构建短信内容
 	message := fmt.Sprintf("[%s] %s: %s", strings.ToUpper(alert.Level), alert.Title, alert.Description)
-	if len(message) > 160 {
-		message = message[:157] + "..."
-	}
-
-	// 发送短信。以前每个号码失败只记日志、最后总是返回 nil，也不检查响应状态码，
-	// 全部失败时投递结果仍显示成功
-	var failed []string
-	for _, phoneNumber := range phoneNumbers {
-		if phone, ok := phoneNumber.(string); ok {
-			payload := map[string]interface{}{
-				"api_key":      apiKey,
-				"api_secret":   apiSecret,
-				"phone_number": phone,
-				"message":      message,
-			}
-
-			data, _ := json.Marshal(payload)
-			req, err := http.NewRequest("POST", serviceURL, bytes.NewBuffer(data))
-			if err != nil {
-				log.Error().Err(err).Str("phone", phone).Msg("创建短信请求失败")
-				failed = append(failed, phone)
-				continue
-			}
-
-			req.Header.Set("Content-Type", "application/json")
-
-			resp, err := s.httpClient.Do(req)
-			if err != nil {
-				log.Error().Err(err).Str("phone", phone).Msg("发送短信失败")
-				failed = append(failed, phone)
-				continue
-			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				log.Error().Int("status", resp.StatusCode).Str("phone", phone).Msg("短信服务返回错误状态码")
-				failed = append(failed, phone)
-				continue
-			}
-
-			log.Info().
-				Str("channel_id", channel.ID).
-				Str("alert_id", alert.ID).
-				Str("phone", phone).
-				Msg("短信通知发送成功")
-		}
-	}
-
-	if len(failed) > 0 {
-		return fmt.Errorf("%d 个号码短信发送失败: %s", len(failed), strings.Join(failed, ","))
-	}
-	return nil
+	return notify.SendSMS(context.Background(), s.httpClient, cfg, message)
 }
 
 // sendSlackNotification 发送Slack通知
@@ -309,7 +282,7 @@ func (s *notificationService) sendSlackNotification(channel *models.Notification
 					{"title": "状态", "value": alert.Status, "short": true},
 					{"title": "时间", "value": alert.CreatedAt.Format("2006-01-02 15:04:05"), "short": true},
 				},
-				"footer": "IoT Gateway Alert System",
+				"footer": "Maien Relay Alert System",
 				"ts":     alert.CreatedAt.Unix(),
 			},
 		},
@@ -437,7 +410,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>IoT Gateway 告警通知</title>
+    <title>麦恩数驿 告警通知</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 20px; }
         .alert-header { background-color: %s; color: white; padding: 15px; border-radius: 5px; }
@@ -450,7 +423,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
 </head>
 <body>
     <div class="alert-header">
-        <h2>IoT Gateway 告警通知</h2>
+        <h2>麦恩数驿 告警通知</h2>
         <h3>%s</h3>
     </div>
     <div class="alert-body">
@@ -480,7 +453,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
         </div>
     </div>
     <div class="footer">
-        <p>此邮件由 IoT Gateway 告警系统自动发送，请勿回复。</p>
+        <p>此邮件由麦恩数驿告警系统自动发送，请勿回复。</p>
     </div>
 </body>
 </html>`,

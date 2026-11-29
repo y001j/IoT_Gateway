@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout/PageHeader';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
@@ -1019,6 +1020,16 @@ MQTT代理: ${config.broker || 'N/A'}
 文件路径: ${config.path || 'N/A'}
 批处理大小: ${config.batch_size || 'N/A'}
 超时时间: ${config.timeout || 'N/A'}`;
+
+      case 'write': {
+        const value = config.value_from_point ? '触发数据点的值'
+          : config.value_expression ? `表达式 ${config.value_expression}` : JSON.stringify(config.value);
+        return `目标: ${config.device_id || 'N/A'} / ${config.key || 'N/A'}
+写入值: ${value}
+恢复值: ${config.reset_value !== undefined ? JSON.stringify(config.reset_value) : '不写入'}
+仅值变化时写入: ${config.on_change === false ? '否' : '是'}
+最小写入间隔: ${config.throttle || '不限制'}`;
+      }
       
       default:
         return JSON.stringify(config, null, 2);
@@ -1198,60 +1209,54 @@ MQTT代理: ${config.broker || 'N/A'}
 
   return (
     <div>
-      <Title level={2}>规则管理</Title>
+      <PageHeader title="规则管理" description="配置数据处理条件和执行动作" />
       
       {/* 操作栏 */}
       <Card style={{ marginBottom: 16 }}>
-        <Row gutter={16} align="middle">
-          <Col flex="auto">
-            <Space>
-              <Search
-                placeholder="搜索规则名称或描述"
-                allowClear
-                style={{ width: 300 }}
-                onSearch={setSearchText}
-                onClear={() => setSearchText('')}
-              />
-              <Select
-                placeholder="状态筛选"
-                allowClear
-                style={{ width: 120 }}
-                value={filterEnabled}
-                onChange={setFilterEnabled}
-              >
-                <Option value={true}>已启用</Option>
-                <Option value={false}>已禁用</Option>
-              </Select>
-            </Space>
-          </Col>
-          <Col>
-            <Space>
-              <Button 
-                icon={<QuestionCircleOutlined />} 
-                onClick={() => setHelpVisible(true)}
-              >
-                帮助文档
-              </Button>
-              <Button icon={<PlayCircleOutlined />}>
-                规则测试
-              </Button>
-              <Button 
-                icon={<SettingOutlined />}
-                onClick={() => setTemplatesVisible(true)}
-              >
-                模板库
-              </Button>
-              <Button type="primary" icon={<PlusOutlined />} onClick={showDataTypeSelector}>
-                创建规则
-              </Button>
-            </Space>
-          </Col>
-        </Row>
+        <div className="page-toolbar">
+          <Space wrap>
+            <Search
+              placeholder="搜索规则名称或描述"
+              allowClear
+              style={{ width: 300 }}
+              onSearch={setSearchText}
+              onClear={() => setSearchText('')}
+            />
+            <Select
+              placeholder="状态筛选"
+              allowClear
+              style={{ width: 120 }}
+              value={filterEnabled}
+              onChange={setFilterEnabled}
+            >
+              <Option value={true}>已启用</Option>
+              <Option value={false}>已禁用</Option>
+            </Select>
+          </Space>
+          <Space wrap>
+            <Button
+              icon={<QuestionCircleOutlined />}
+              onClick={() => setHelpVisible(true)}
+            >
+              帮助文档
+            </Button>
+            <Button
+              icon={<SettingOutlined />}
+              onClick={() => setTemplatesVisible(true)}
+            >
+              模板库
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={showDataTypeSelector}>
+              创建规则
+            </Button>
+          </Space>
+        </div>
       </Card>
 
       {/* 规则列表 */}
       <Card>
         <Table
+          scroll={{ x: 900 }}
           columns={columns}
           dataSource={rules}
           rowKey="id"
@@ -1271,7 +1276,7 @@ MQTT代理: ${config.broker || 'N/A'}
       {/* 规则详情抽屉 */}
       <Drawer
         title="规则详情"
-        width={800}
+        width="min(800px, 100vw)"
         open={detailDrawerVisible}
         onClose={() => setDetailDrawerVisible(false)}
       >
@@ -1371,7 +1376,7 @@ MQTT代理: ${config.broker || 'N/A'}
         styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
       >
         <Row gutter={16}>
-          <Col span={formMode === 'visual' ? 24 : 14}>
+          <Col xs={24} lg={formMode === 'visual' ? 24 : 14}>
             {/* 模式切换 */}
             <Card size="small" style={{ marginBottom: 16 }}>
               <Row justify="space-between" align="middle">
@@ -1418,7 +1423,7 @@ MQTT代理: ${config.broker || 'N/A'}
               {/* 基本信息 */}
               <Card title="基本信息" size="small" style={{ marginBottom: 16 }}>
                 <Row gutter={16}>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Form.Item
                       label="规则名称"
                       name="name"
@@ -1427,7 +1432,7 @@ MQTT代理: ${config.broker || 'N/A'}
                       <Input placeholder="输入规则名称" />
                     </Form.Item>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Form.Item
                       label="优先级"
                       name="priority"
@@ -1526,7 +1531,7 @@ MQTT代理: ${config.broker || 'N/A'}
           </Col>
           
           {formMode === 'json' && (
-            <Col span={10}>
+            <Col xs={24} lg={10}>
               <Card title="实时预览" size="small" style={{ position: 'sticky', top: 0 }}>
                 <pre style={{
                   background: '#f5f5f5',

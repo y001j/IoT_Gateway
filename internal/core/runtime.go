@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,10 +18,14 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
 	"github.com/y001j/iot-gateway/internal/metrics"
+	"github.com/y001j/iot-gateway/internal/northbound"
 	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
 	"github.com/y001j/iot-gateway/internal/rules/actions"
+	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/storage"
+	webmodels "github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/iot-gateway/internal/web/services"
 )
 
 type Service interface {
@@ -30,16 +35,22 @@ type Service interface {
 	Stop(ctx context.Context) error
 }
 
+type readinessProbe struct {
+	Adapter string        `mapstructure:"adapter"`
+	MaxAge  time.Duration `mapstructure:"max_age"`
+}
+
 type Runtime struct {
-	V          *viper.Viper
-	Bus        *nats.Conn
-	Js         nats.JetStreamContext
-	NatsServer *server.Server
-	Store      *storage.Store // 本地暂存（未启用时为 nil）
-	Svcs       []Service
-	PluginMgr  *plugin.Manager
-	Mu         sync.Mutex
-	metrics    *metrics.LightweightMetrics
+	V               *viper.Viper
+	Bus             *nats.Conn
+	Js              nats.JetStreamContext
+	NatsServer      *server.Server
+	Store           *storage.Store // 本地暂存（未启用时为 nil）
+	Svcs            []Service
+	PluginMgr       *plugin.Manager
+	Mu              sync.Mutex
+	metrics         *metrics.LightweightMetrics
+	readinessProbes []readinessProbe
 
 	// NATS 异步错误统计（slow consumer 等），以前这类丢消息完全没有日志
 	slowConsumerDrops atomic.Int64
@@ -130,6 +141,14 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 
 	// 先创建 Runtime，NATS 连接参数中的错误回调需要引用它
 	rtOpts := &Runtime{V: v}
+	if err := v.UnmarshalKey("gateway.readiness_probes", &rtOpts.readinessProbes); err != nil {
+		return nil, fmt.Errorf("gateway.readiness_probes: %w", err)
+	}
+	for _, probe := range rtOpts.readinessProbes {
+		if probe.Adapter == "" || probe.MaxAge <= 0 {
+			return nil, fmt.Errorf("gateway.readiness_probes: 需要 adapter 和正数 max_age")
+		}
+	}
 
 	// 本地暂存（断网续传）配置
 	storageCfg, err := storage.ConfigFromViper(v)
@@ -163,6 +182,9 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		if err == nil {
 			// 成功连接到现有服务器
 			testConn.Close() // 关闭测试连接
+			if v.GetBool("gateway.embedded_nats_exclusive") {
+				return nil, fmt.Errorf("端口 %d 已有 NATS，生产配置要求使用网关自己的内嵌服务器", port)
+			}
 			serverReady = true
 			if mqttCfg.Enabled {
 				rtOpts.mqttProblem = fmt.Sprintf("端口 %d 上已有 NATS 服务器，网关连接到它而没有启动内嵌服务器，MQTT 未启动", port)
@@ -300,9 +322,18 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 	// 初始化插件管理器
 	pluginManager := plugin.NewManager(v.GetString("gateway.plugins_dir"), rt.Bus, v)
 	if err := pluginManager.Init(nil); err != nil {
-		log.Fatal().Err(err).Msg("初始化插件管理器失败")
+		nc.Close()
+		if natsServer != nil {
+			natsServer.Shutdown()
+		}
+		return nil, fmt.Errorf("初始化插件管理器失败: %w", err)
 	}
 	rt.PluginMgr = pluginManager
+	deviceStore, err := plugin.OpenDeviceStore(services.DataDir())
+	if err != nil {
+		log.Error().Err(err).Msg("设备台账和控制记录数据库不可用")
+	}
+	pluginManager.ConfigureDeviceStore(deviceStore)
 
 	// 本地暂存：JetStream 不可用时只记录警告，开启缓冲的连接器退回直连模式
 	if storageCfg.Enabled {
@@ -336,6 +367,8 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		}
 		// 传递Runtime连接到规则引擎服务
 		ruleEngineService.SetRuntime(rt)
+		// 写入动作通过插件管理器写设备（不经过 NATS，不需要开启 gateway.commands）
+		ruleEngineService.SetPointWriter(pluginManager)
 		// 注册完整的动作处理器（filter/transform/forward/aggregate），必须在服务启动前完成
 		handlerOpts := actions.HandlerOptions{}
 		// 聚合窗口状态持久化（默认开启，需要 JetStream）：重启后恢复，长时间窗口的统计不被打断
@@ -353,6 +386,10 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		log.Info().Msg("规则引擎服务已注册")
 	}
 
+	// 初始化轻量级指标收集器
+	metrics.InitLightweightMetrics()             // 初始化全局单例
+	rt.metrics = metrics.GetLightweightMetrics() // 使用全局单例
+
 	// 注册Web服务（稍后在Start阶段获取规则管理器）
 	webOps := false // Web 端口是否提供运维接口
 	if v.GetBool("web_ui.enabled") {
@@ -366,18 +403,19 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 			}
 			// 运维接口同时由 Web 端口提供，部署时可以只开放一个端口
 			webService.SetOpsHandler(rt.GatewayHTTPHandler(v.GetString("web_ui.port")))
+			webService.SetHealthProvider(rt.healthChecks)
 			webOps = webService.config.Enabled
 			rt.RegisterService(webService)
 		}
 	}
 
-	// 初始化轻量级指标收集器
-	metrics.InitLightweightMetrics()             // 初始化全局单例
-	rt.metrics = metrics.GetLightweightMetrics() // 使用全局单例
-
 	// 设置更新回调，用于同步规则引擎统计数据
 	rt.metrics.SetUpdateCallback(func() {
+		if !rt.started.Load() {
+			return
+		}
 		rt.updateRuleEngineMetrics()
+		rt.updateInstanceStats()
 	})
 
 	// 更新网关基础指标
@@ -406,12 +444,16 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		}()
 	}
 
-	// watch config
-	// 先注册回调再启动监听（WatchConfig 的协程会读取回调，顺序反过来存在数据竞争）
-	v.OnConfigChange(func(e fsnotify.Event) {
-		log.Info().Str("file", e.Name).Msg("config changed (todo: hot reload)")
-	})
-	v.WatchConfig()
+	// 监听配置文件：目前只提示变更，适配器/连接器配置请在 Web 插件页面修改（会重启对应实例），
+	// 其他配置需要重启网关。不支持文件监控的系统可设置 gateway.hot_reload.enabled: false
+	v.SetDefault("gateway.hot_reload.enabled", true)
+	if v.GetBool("gateway.hot_reload.enabled") {
+		// 先注册回调再启动监听（WatchConfig 的协程会读取回调，顺序反过来存在数据竞争）
+		v.OnConfigChange(func(e fsnotify.Event) {
+			log.Warn().Str("file", e.Name).Msg("配置文件已修改：需要重启网关才会生效（适配器/连接器可在 Web 插件页面修改并重启实例）")
+		})
+		v.WatchConfig()
+	}
 
 	return rt, nil
 }
@@ -425,11 +467,14 @@ func (r *Runtime) RegisterService(svc Service) {
 func (r *Runtime) GetBus() *nats.Conn { return r.Bus }
 
 func (r *Runtime) Start(ctx context.Context) error {
+	if r.V != nil && r.V.GetBool("storage.required") && r.Store == nil {
+		return fmt.Errorf("生产配置要求本地暂存服务可用")
+	}
 	log.Info().Msg("Runtime.Start() 被调用")
 
 	// 启动插件管理器
 	if err := r.PluginMgr.Start(ctx); err != nil {
-		log.Fatal().Err(err).Msg("启动插件管理器失败")
+		return fmt.Errorf("启动插件管理器失败: %w", err)
 	}
 	// 启动注册的服务
 
@@ -468,6 +513,11 @@ func (r *Runtime) Start(ctx context.Context) error {
 }
 
 func (r *Runtime) Stop(ctx context.Context) {
+	r.started.Store(false)
+	for i := len(r.Svcs) - 1; i >= 0; i-- {
+		_ = r.Svcs[i].Stop(ctx)
+	}
+
 	// 停止插件管理器
 	if r.PluginMgr != nil {
 		if err := r.PluginMgr.Stop(ctx); err != nil {
@@ -475,8 +525,10 @@ func (r *Runtime) Stop(ctx context.Context) {
 		}
 	}
 
-	for i := len(r.Svcs) - 1; i >= 0; i-- {
-		_ = r.Svcs[i].Stop(ctx)
+	if r.PluginMgr != nil {
+		if err := r.PluginMgr.CloseDeviceStore(); err != nil {
+			log.Error().Err(err).Msg("关闭设备台账和控制记录数据库失败")
+		}
 	}
 
 	// 停止本地暂存的后台任务（汇总器）
@@ -502,10 +554,13 @@ func (r *Runtime) updateRuleEngineMetrics() {
 	}
 
 	// 找到规则引擎服务
+	status := "disabled"
+	defer func() { r.metrics.SetRuleEngineStatus(status) }()
 	for _, s := range r.Svcs {
 		if s.Name() == "rule-engine" {
 			if ruleService, ok := s.(*rules.RuleEngineService); ok {
 				// 获取规则引擎的监控指标
+				status = "running"
 				engineMetrics := ruleService.GetMetrics()
 				if engineMetrics != nil {
 					// 详细调试日志：显示原始指标数据
@@ -545,6 +600,50 @@ func (r *Runtime) updateRuleEngineMetrics() {
 	}
 }
 
+// updateInstanceStats 汇总运行中实例的错误数和连接器队列长度
+func (r *Runtime) updateInstanceStats() {
+	if r.metrics == nil || r.PluginMgr == nil {
+		return
+	}
+	var running, queued int
+	var errs int64
+	for _, inst := range r.PluginMgr.InstanceStatuses() {
+		if !inst.Running {
+			continue
+		}
+		running++
+		var component interface{}
+		if a, ok := r.PluginMgr.GetAdapter(inst.Name); ok {
+			component = a
+		} else if s, ok := r.PluginMgr.GetSink(inst.Name); ok {
+			component = s
+		}
+		if raw, err := plugin.ReadInstanceMetrics(component); err == nil {
+			switch m := raw.(type) {
+			case southbound.AdapterMetrics:
+				errs += m.ErrorsCount
+			case northbound.SinkMetrics:
+				errs += m.ErrorsCount
+			}
+		}
+	}
+	for _, st := range r.PluginMgr.GetSinkDispatchStats() {
+		queued += st.QueueLen
+	}
+	r.metrics.UpdateRuntimeStats(running, errs, queued, time.Now())
+}
+
+// healthChecks 供 Web 接口 /api/v1/system/health 使用：与 /health 相同的真实组件状态
+func (r *Runtime) healthChecks() (string, []webmodels.Check) {
+	report := r.HealthStatus()
+	checks := make([]webmodels.Check, 0, len(report.Components))
+	for name, c := range report.Components {
+		checks = append(checks, webmodels.Check{Name: name, Status: c.Status, Message: c.Message})
+	}
+	sort.Slice(checks, func(i, j int) bool { return checks[i].Name < checks[j].Name })
+	return report.Status, checks
+}
+
 // GetMetrics 获取轻量级指标收集器
 func (r *Runtime) GetMetrics() *metrics.LightweightMetrics {
 	return r.metrics
@@ -575,15 +674,12 @@ func (r *Runtime) UpdateMetrics() {
 			}
 
 			// 更新网关指标
-			r.metrics.GatewayMetrics.TotalAdapters = totalAdapters
-			r.metrics.GatewayMetrics.RunningAdapters = runningAdapters
-			r.metrics.GatewayMetrics.TotalSinks = totalSinks
-			r.metrics.GatewayMetrics.RunningSinks = runningSinks
-			r.metrics.GatewayMetrics.NATSConnected = (r.Bus != nil && r.Bus.IsConnected())
-
+			var natsURL string
+			connected := r.Bus != nil && r.Bus.IsConnected()
 			if r.Bus != nil {
-				r.metrics.GatewayMetrics.NATSConnectionURL = r.Bus.ConnectedUrl()
+				natsURL = r.Bus.ConnectedUrl()
 			}
+			r.metrics.UpdateGatewayConnections(totalAdapters, runningAdapters, totalSinks, runningSinks, connected, natsURL)
 		}
 
 		// 更新系统指标

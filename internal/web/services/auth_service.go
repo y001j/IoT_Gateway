@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/web/models"
 	"github.com/y001j/iot-gateway/internal/web/utils"
 
@@ -25,6 +26,7 @@ type AuthService interface {
 	ChangePassword(userID int, req *models.ChangePasswordRequest) error
 	ValidateToken(token string) (*models.User, error)
 	CreateUser(user *models.User) error
+	DeleteControlAccount(id int) error
 	ListUsers(offset, limit int) ([]*models.User, int, error)
 	GetUserLoginHistory(userID int, limit int) ([]*models.LoginHistory, error)
 	// JWTSecret 返回实际用于签发和校验令牌的密钥（可能是自动生成的）
@@ -351,6 +353,17 @@ func (a *authService) CreateUser(user *models.User) error {
 
 	user.Password = string(hashedPassword)
 	return a.store.CreateUser(user)
+}
+
+func (a *authService) DeleteControlAccount(id int) error {
+	user, err := a.store.GetUserByID(id)
+	if err != nil {
+		return err
+	}
+	if user.Role != southbound.ControlAccountRole {
+		return errors.New("该用户不是平台控制账号")
+	}
+	return a.store.DeleteUser(id)
 }
 
 // ListUsers 列出用户

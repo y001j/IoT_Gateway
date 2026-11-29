@@ -17,6 +17,13 @@ export interface SystemMetrics {
   memory_usage_bytes: number;
   cpu_usage_percent: number;
   disk_usage_percent: number;
+  // 整机内存（系统采集器），采集不到时为 0
+  system_memory_percent?: number;
+  system_memory_used_bytes?: number;
+  system_memory_total_bytes?: number;
+  // 数据目录所在磁盘
+  disk_used_bytes?: number;
+  disk_total_bytes?: number;
   goroutine_count: number;
   gc_pause_ms: number;
   heap_size_bytes: number;

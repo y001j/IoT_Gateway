@@ -1,3 +1,4 @@
+import { percentFormat } from '../utils/systemMetrics';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Modal,
@@ -565,6 +566,7 @@ export const PluginDetailModal: React.FC<PluginDetailModalProps> = ({
                           <Progress
                             percent={Math.round(stats.cpuUsage)}
                             status={stats.cpuUsage > 80 ? 'exception' : 'active'}
+                            format={percentFormat}
                             size="small"
                           />
                         </div>

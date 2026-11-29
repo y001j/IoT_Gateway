@@ -3,6 +3,7 @@ package monitoring
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,6 +76,8 @@ type SystemCollector struct {
 	// 网络统计缓存 (用于计算差值)，由 netMu 保护（并发采集时以前存在数据竞争）
 	netMu        sync.Mutex
 	lastNetStats *net.IOCountersStat
+	loopbackOnce sync.Once
+	loopback     map[string]bool // 回环接口（按接口标志识别，采集网络流量时排除）
 	lastNetTime  time.Time
 }
 
@@ -392,28 +395,78 @@ func (c *SystemCollector) collectDiskMetrics(metrics *SystemMetrics) error {
 	return nil
 }
 
-// collectNetworkMetrics 收集网络指标
+// isLoopbackInterface 判断回环接口（Linux lo、macOS lo0、Windows Loopback Pseudo-Interface）
+func isLoopbackInterface(name string, loopback map[string]bool) bool {
+	if loopback[name] {
+		return true
+	}
+	if name == "lo" || strings.HasPrefix(strings.ToLower(name), "loopback") {
+		return true
+	}
+	if strings.HasPrefix(name, "lo") {
+		rest := name[2:]
+		for _, r := range rest {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return rest != ""
+	}
+	return false
+}
+
+// sumNetworkCounters 汇总非回环接口的计数。以前用 IOCounters(false) 汇总全部接口，
+// 网关内部的 NATS 通信等回环流量也被算作"网络流量"（实测占累计接收量的 80% 以上）
+func sumNetworkCounters(stats []net.IOCountersStat, loopback map[string]bool) net.IOCountersStat {
+	total := net.IOCountersStat{Name: "all"}
+	for _, st := range stats {
+		if isLoopbackInterface(st.Name, loopback) {
+			continue
+		}
+		total.BytesRecv += st.BytesRecv
+		total.BytesSent += st.BytesSent
+		total.PacketsRecv += st.PacketsRecv
+		total.PacketsSent += st.PacketsSent
+	}
+	return total
+}
+
+// loopbackInterfaces 按接口标志找出回环接口
+func loopbackInterfaces() map[string]bool {
+	out := map[string]bool{}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return out
+	}
+	for _, iface := range ifaces {
+		for _, f := range iface.Flags {
+			if f == "loopback" {
+				out[iface.Name] = true
+			}
+		}
+	}
+	return out
+}
+
+// collectNetworkMetrics 收集网络指标（不含回环接口；配置了 network_interface 时只统计该接口）
 func (c *SystemCollector) collectNetworkMetrics(metrics *SystemMetrics) error {
-	netStats, err := net.IOCounters(false)
+	perIface, err := net.IOCounters(true)
 	if err != nil {
 		return err
 	}
 
-	if len(netStats) > 0 {
-		totalStats := netStats[0]
-
-		// 如果指定了网络接口，尝试获取该接口的统计
-		iface := c.cfg().NetworkInterface
-		if iface != "" {
-			interfaceStats, err := net.IOCounters(true)
-			if err == nil {
-				for _, stat := range interfaceStats {
-					if stat.Name == iface {
-						totalStats = stat
-						break
-					}
+	if len(perIface) > 0 {
+		var totalStats net.IOCountersStat
+		if iface := c.cfg().NetworkInterface; iface != "" {
+			for _, stat := range perIface {
+				if stat.Name == iface {
+					totalStats = stat
+					break
 				}
 			}
+		} else {
+			c.loopbackOnce.Do(func() { c.loopback = loopbackInterfaces() })
+			totalStats = sumNetworkCounters(perIface, c.loopback)
 		}
 
 		currentTime := time.Now()
@@ -437,10 +490,17 @@ func (c *SystemCollector) collectNetworkMetrics(metrics *SystemMetrics) error {
 				inPacketsDiff := float64(totalStats.PacketsRecv) - float64(c.lastNetStats.PacketsRecv)
 				outPacketsDiff := float64(totalStats.PacketsSent) - float64(c.lastNetStats.PacketsSent)
 
-				metrics.NetworkInBytesPerSec = inBytesDiff / timeDiff
-				metrics.NetworkOutBytesPerSec = outBytesDiff / timeDiff
-				metrics.NetworkInPacketsPerSec = inPacketsDiff / timeDiff
-				metrics.NetworkOutPacketsPerSec = outPacketsDiff / timeDiff
+				// 接口消失或计数器重置时差值为负，按 0 处理
+				rate := func(diff float64) float64 {
+					if diff < 0 {
+						return 0
+					}
+					return diff / timeDiff
+				}
+				metrics.NetworkInBytesPerSec = rate(inBytesDiff)
+				metrics.NetworkOutBytesPerSec = rate(outBytesDiff)
+				metrics.NetworkInPacketsPerSec = rate(inPacketsDiff)
+				metrics.NetworkOutPacketsPerSec = rate(outPacketsDiff)
 			}
 		} else {
 			// 首次收集，速率为0

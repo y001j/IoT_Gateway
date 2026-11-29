@@ -17,30 +17,55 @@ import (
 	"github.com/y001j/iot-gateway/internal/southbound"
 )
 
-// fakeClient 模拟一个 Modbus 从站：寄存器和线圈保存在内存中，并记录请求次数
+// fakeClient 模拟一条总线上的 Modbus 从站：寄存器和线圈保存在内存中（顶层字段是 1 号从站的数据，
+// 其他从站在 others 中），并记录请求次数
 type fakeClient struct {
 	modbus.Client // 未实现的方法调用时会 panic
 	mu            sync.Mutex
 	holding       map[uint16]uint16
 	coils         map[uint16]bool
+	others        map[byte]map[uint16]uint16
+	slave         byte
 	requests      int
+	slaveRequests map[byte]int
 	failWith      error
+	slaveFail     map[byte]error // 指定从站返回的错误
+	lastFC        int            // 最近一次写入使用的功能码
 }
 
 func newFakeClient() *fakeClient {
-	return &fakeClient{holding: map[uint16]uint16{}, coils: map[uint16]bool{}}
+	return &fakeClient{holding: map[uint16]uint16{}, coils: map[uint16]bool{}, others: map[byte]map[uint16]uint16{},
+		slave: 1, slaveRequests: map[byte]int{}, slaveFail: map[byte]error{}}
+}
+
+func (f *fakeClient) setSlave(id byte) {
+	f.mu.Lock()
+	f.slave = id
+	f.mu.Unlock()
+}
+
+func (f *fakeClient) begin() error {
+	f.requests++
+	f.slaveRequests[f.slave]++
+	if f.failWith != nil {
+		return f.failWith
+	}
+	return f.slaveFail[f.slave]
 }
 
 func (f *fakeClient) readRegs(addr, qty uint16) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.requests++
-	if f.failWith != nil {
-		return nil, f.failWith
+	if err := f.begin(); err != nil {
+		return nil, err
+	}
+	regs := f.holding
+	if f.slave != 1 {
+		regs = f.others[f.slave]
 	}
 	out := make([]byte, int(qty)*2)
 	for i := uint16(0); i < qty; i++ {
-		binary.BigEndian.PutUint16(out[i*2:], f.holding[addr+i])
+		binary.BigEndian.PutUint16(out[i*2:], regs[addr+i])
 	}
 	return out, nil
 }
@@ -49,9 +74,8 @@ func (f *fakeClient) ReadInputRegisters(a, q uint16) ([]byte, error)   { return 
 func (f *fakeClient) readBits(addr, qty uint16) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.requests++
-	if f.failWith != nil {
-		return nil, f.failWith
+	if err := f.begin(); err != nil {
+		return nil, err
 	}
 	out := make([]byte, (qty+7)/8)
 	for i := uint16(0); i < qty; i++ {
@@ -61,7 +85,51 @@ func (f *fakeClient) readBits(addr, qty uint16) ([]byte, error) {
 	}
 	return out, nil
 }
-func (f *fakeClient) ReadCoils(a, q uint16) ([]byte, error)          { return f.readBits(a, q) }
+func (f *fakeClient) ReadCoils(a, q uint16) ([]byte, error) { return f.readBits(a, q) }
+
+// 写入：记录使用的功能码，便于检查 FC06/FC16 的选择
+func (f *fakeClient) regsFor() map[uint16]uint16 {
+	if f.slave == 1 {
+		return f.holding
+	}
+	if f.others[f.slave] == nil {
+		f.others[f.slave] = map[uint16]uint16{}
+	}
+	return f.others[f.slave]
+}
+func (f *fakeClient) WriteSingleCoil(addr, v uint16) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin(); err != nil {
+		return nil, err
+	}
+	f.lastFC = 5
+	f.coils[addr] = v == 0xFF00
+	return nil, nil
+}
+func (f *fakeClient) WriteSingleRegister(addr, v uint16) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin(); err != nil {
+		return nil, err
+	}
+	f.lastFC = 6
+	f.regsFor()[addr] = v
+	return nil, nil
+}
+func (f *fakeClient) WriteMultipleRegisters(addr, qty uint16, data []byte) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin(); err != nil {
+		return nil, err
+	}
+	f.lastFC = 16
+	regs := f.regsFor()
+	for i := uint16(0); i < qty; i++ {
+		regs[addr+i] = binary.BigEndian.Uint16(data[i*2:])
+	}
+	return nil, nil
+}
 func (f *fakeClient) ReadDiscreteInputs(a, q uint16) ([]byte, error) { return f.readBits(a, q) }
 
 type fakeHandler struct {
@@ -73,8 +141,12 @@ type fakeHandler struct {
 func (h *fakeHandler) Connect() error { atomic.AddInt32(&h.connects, 1); return h.connectErr }
 func (h *fakeHandler) Close() error   { atomic.AddInt32(&h.closes, 1); return nil }
 
-func reg(addr uint16, typ, dt, key string) config.ModbusRegister {
-	return config.ModbusRegister{Address: addr, Type: typ, DataType: dt, DeviceID: "plc", Key: key, Scale: 1, ByteOrder: "ABCD"}
+func reg(addr uint16, typ, dt, key string) register {
+	return register{
+		ModbusRegister: config.ModbusRegister{Address: addr, Type: typ, DataType: dt, DeviceID: "plc", Key: key, Scale: 1, ByteOrder: "ABCD"},
+		slaveID:        1,
+		interval:       20 * time.Millisecond,
+	}
 }
 
 func TestParseRegisterDataScaling(t *testing.T) {
@@ -167,7 +239,7 @@ func TestByteOrders(t *testing.T) {
 }
 
 func TestBuildReadGroupsMergesContiguous(t *testing.T) {
-	regs := []config.ModbusRegister{
+	regs := []register{
 		reg(10, "holding_register", "float32", "a"), // 10-11
 		reg(0, "holding_register", "uint16", "b"),   // 0
 		reg(2, "holding_register", "uint32", "c"),   // 2-3
@@ -181,7 +253,7 @@ func TestBuildReadGroupsMergesContiguous(t *testing.T) {
 	if len(groups) != 4 {
 		t.Fatalf("分组数量 = %d: %+v", len(groups), groups)
 	}
-	var hold []readGroup
+	var hold []*readGroup
 	for _, g := range groups {
 		if g.regType == "holding_register" {
 			hold = append(hold, g)
@@ -200,7 +272,7 @@ func TestBuildReadGroupsMergesContiguous(t *testing.T) {
 	}
 
 	// 单次读取不能超过 125 个寄存器
-	var many []config.ModbusRegister
+	var many []register
 	for i := 0; i < 300; i++ {
 		many = append(many, reg(uint16(i), "holding_register", "uint16", "k"))
 	}
@@ -211,22 +283,36 @@ func TestBuildReadGroupsMergesContiguous(t *testing.T) {
 	}
 }
 
-func newTestAdapter(t *testing.T, regs []config.ModbusRegister) (*ModbusAdapter, *fakeClient, *fakeHandler) {
+func newTestAdapter(t *testing.T, regs []register) (*ModbusAdapter, *fakeClient, *fakeHandler) {
 	t.Helper()
 	fc := newFakeClient()
 	fh := &fakeHandler{}
 	a := &ModbusAdapter{
-		BaseAdapter: southbound.NewBaseAdapter("plc1", "modbus"),
-		mode:        "tcp",
-		interval:    20 * time.Millisecond,
-		client:      fc,
-		handler:     fh,
-		registers:   regs,
-		groups:      buildReadGroups(regs, true, 10),
-		minBackoff:  30 * time.Millisecond,
-		maxBackoff:  120 * time.Millisecond,
+		BaseAdapter:     southbound.NewBaseAdapter("plc1", "modbus"),
+		mode:            "tcp",
+		interval:        20 * time.Millisecond,
+		client:          fc,
+		handler:         fh,
+		setSlave:        fc.setSlave,
+		registers:       regs,
+		groups:          buildReadGroups(regs, true, 10),
+		minBackoff:      30 * time.Millisecond,
+		maxBackoff:      120 * time.Millisecond,
+		failThreshold:   defaultSlaveFailThreshold,
+		slaveMinBackoff: 100 * time.Millisecond,
+		slaveMaxBackoff: 400 * time.Millisecond,
 	}
+	a.initSlaves()
 	return a, fc, fh
+}
+
+// pollAll 立即采集全部分组（相当于以前的 pollOnce）
+func (a *ModbusAdapter) pollAll(ch chan<- model.Point) error {
+	reconnect, err := a.pollGroups(ch, a.groups, time.Now())
+	if reconnect && err == nil {
+		return errors.New("reconnect")
+	}
+	return err
 }
 
 func collect(ch chan model.Point) map[string]model.Point {
@@ -242,7 +328,7 @@ func collect(ch chan model.Point) map[string]model.Point {
 }
 
 func TestPollOnceReadsMergedGroup(t *testing.T) {
-	regs := []config.ModbusRegister{
+	regs := []register{
 		reg(0, "holding_register", "uint16", "speed"),
 		reg(1, "holding_register", "int16", "temp"),
 		reg(2, "holding_register", "float32", "flow"),
@@ -258,7 +344,7 @@ func TestPollOnceReadsMergedGroup(t *testing.T) {
 	fc.coils[3] = true
 
 	ch := make(chan model.Point, 10)
-	if err := a.pollOnce(ch); err != nil {
+	if err := a.pollAll(ch); err != nil {
 		t.Fatal(err)
 	}
 	if fc.requests != 2 {
@@ -278,21 +364,25 @@ func TestPollOnceReadsMergedGroup(t *testing.T) {
 	}
 }
 
-func TestPollOnceReportsConnectionErrors(t *testing.T) {
-	a, fc, _ := newTestAdapter(t, []config.ModbusRegister{reg(0, "holding_register", "uint16", "x")})
+func TestPollReportsConnectionErrors(t *testing.T) {
+	a, fc, _ := newTestAdapter(t, []register{reg(0, "holding_register", "uint16", "x")})
 	fc.failWith = errors.New("read tcp: connection reset by peer")
-	err := a.pollOnce(make(chan model.Point, 1))
-	if err == nil || !isConnectionError(err) {
-		t.Fatalf("应返回连接错误: %v", err)
+	if reconnect, err := a.pollGroups(make(chan model.Point, 1), a.groups, time.Now()); !reconnect || err == nil {
+		t.Fatalf("连接断开应要求重连: %v %v", reconnect, err)
 	}
-	fc.failWith = errors.New("modbus: exception '2' (illegal data address)")
-	if err := a.pollOnce(make(chan model.Point, 1)); err == nil || isConnectionError(err) {
-		t.Fatalf("协议异常不应视为连接错误: %v", err)
+	fc.failWith = &modbus.ModbusError{FunctionCode: 3, ExceptionCode: modbus.ExceptionCodeIllegalDataAddress}
+	if reconnect, err := a.pollGroups(make(chan model.Point, 1), a.groups, time.Now()); reconnect || err == nil {
+		t.Fatalf("协议异常不应重连: %v %v", reconnect, err)
+	}
+	// 唯一的从站超时：和以前一样重建连接
+	fc.failWith = errors.New("read tcp 1.2.3.4:502: i/o timeout")
+	if reconnect, _ := a.pollGroups(make(chan model.Point, 1), a.groups, time.Now()); !reconnect {
+		t.Fatalf("所有从站都无响应时应重连")
 	}
 }
 
 func TestStartDoesNotBlockAndReconnectsWithBackoff(t *testing.T) {
-	a, _, fh := newTestAdapter(t, []config.ModbusRegister{reg(0, "holding_register", "uint16", "x")})
+	a, _, fh := newTestAdapter(t, []register{reg(0, "holding_register", "uint16", "x")})
 	fh.connectErr = errors.New("dial tcp: connection refused")
 
 	start := time.Now()
@@ -367,14 +457,27 @@ func TestInitConfig(t *testing.T) {
 	}
 }
 
-func TestIsConnectionError(t *testing.T) {
-	for _, msg := range []string{"i/o timeout", "connection refused", "EOF", "broken pipe", "use of closed network connection"} {
-		if !isConnectionError(errors.New(msg)) {
+func TestClassifyError(t *testing.T) {
+	tcp := &ModbusAdapter{mode: "tcp"}
+	rtu := &ModbusAdapter{mode: "rtu"}
+	for _, msg := range []string{"connection refused", "EOF", "broken pipe", "use of closed network connection", "open /dev/ttyUSB0: no such file or directory"} {
+		if tcp.classifyError(errors.New(msg)) != errConnection {
 			t.Errorf("%q 应视为连接错误", msg)
 		}
 	}
-	if isConnectionError(nil) || isConnectionError(errors.New("illegal data value")) {
-		t.Errorf("误判为连接错误")
+	for _, msg := range []string{"read tcp: i/o timeout", "serial: timeout", "modbus: response transaction id '3' does not match request '4'", "modbus: response crc 'x' does not match expected 'y'"} {
+		if tcp.classifyError(errors.New(msg)) != errNoResponse {
+			t.Errorf("%q 应视为从站无响应", msg)
+		}
+	}
+	if rtu.classifyError(errors.New("unexpected EOF")) != errNoResponse || rtu.classifyError(errors.New("EOF")) != errNoResponse {
+		t.Errorf("串口读到不完整的帧应视为从站无响应")
+	}
+	if tcp.classifyError(&modbus.ModbusError{ExceptionCode: modbus.ExceptionCodeIllegalDataAddress}) != errException {
+		t.Errorf("异常码应单独分类")
+	}
+	if tcp.classifyError(&modbus.ModbusError{ExceptionCode: modbus.ExceptionCodeGatewayTargetDeviceFailedToRespond}) != errNoResponse {
+		t.Errorf("网关目标无响应应视为从站无响应")
 	}
 }
 
@@ -385,5 +488,233 @@ func TestModbusRegistered(t *testing.T) {
 	}
 	if _, ok := a.(*ModbusAdapter); !ok {
 		t.Fatalf("类型错误: %T", a)
+	}
+}
+
+func TestInitValidation(t *testing.T) {
+	cases := map[string]string{
+		"缺少device_id": `"registers":[{"type":"coil","key":"k"}]`,
+		"没有寄存器":       `"registers":[]`,
+		"string缺少长度":  `"registers":[{"type":"holding_register","data_type":"string","device_id":"d","key":"k"}]`,
+		"线圈用string":   `"registers":[{"type":"coil","data_type":"string","length":2,"device_id":"d","key":"k"}]`,
+		"bit越界":       `"registers":[{"type":"holding_register","bit":16,"device_id":"d","key":"k"}]`,
+		"浮点按位":        `"registers":[{"type":"holding_register","data_type":"float32","bit":1,"device_id":"d","key":"k"}]`,
+		"线圈配置bit":     `"registers":[{"type":"coil","bit":1,"device_id":"d","key":"k"}]`,
+	}
+	for name, regs := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := &ModbusAdapter{}
+			if err := a.Init(json.RawMessage(`{"name":"m","type":"modbus","host":"h",` + regs + `}`)); err == nil {
+				t.Fatalf("应初始化失败")
+			}
+		})
+	}
+	// 32 位按位可以取到 31
+	a := &ModbusAdapter{}
+	if err := a.Init(json.RawMessage(`{"name":"m","type":"modbus","host":"h","registers":[{"type":"holding_register","data_type":"uint32","bit":31,"device_id":"d","key":"k"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitMultiSlaveConfig(t *testing.T) {
+	a := &ModbusAdapter{}
+	err := a.Init(json.RawMessage(`{"name":"bus","type":"modbus","protocol":"rtu","serial_port":"/dev/ttyUSB0",
+		"interval":"2s","slave_id":1,"byte_order":"CDAB",
+		"registers":[{"address":0,"type":"holding_register","device_id":"legacy","key":"a"}],
+		"slaves":[
+			{"slave_id":2,"device_id":"meter2","interval":"1s","byte_order":"ABCD","registers":[
+				{"address":0,"type":"holding_register","data_type":"float32","key":"voltage"},
+				{"address":100,"type":"holding_register","data_type":"uint32","key":"energy","interval":"1m"},
+				{"address":200,"type":"holding_register","bit":3,"key":"alarm"},
+				{"address":300,"type":"holding_register","data_type":"string","length":8,"key":"model","device_id":"meter2-info"}
+			]},
+			{"slave_id":3,"device_id":"meter3","registers":[{"address":0,"type":"input_register","key":"t"}]}
+		]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.slaveOrder) != 3 || a.slaveOrder[0] != 1 || a.slaveOrder[2] != 3 {
+		t.Fatalf("从站列表错误: %v", a.slaveOrder)
+	}
+	byKey := map[string]register{}
+	for _, r := range a.registers {
+		byKey[r.Key] = r
+	}
+	if r := byKey["a"]; r.slaveID != 1 || r.interval != 2*time.Second || r.ByteOrder != "CDAB" {
+		t.Fatalf("顶层寄存器应属于 slave_id 并继承适配器配置: %+v", r)
+	}
+	if r := byKey["voltage"]; r.slaveID != 2 || r.DeviceID != "meter2" || r.interval != time.Second || r.ByteOrder != "ABCD" {
+		t.Fatalf("从站寄存器应继承从站配置: %+v", r)
+	}
+	if r := byKey["energy"]; r.interval != time.Minute {
+		t.Fatalf("寄存器 interval 应覆盖从站配置: %v", r.interval)
+	}
+	if r := byKey["model"]; r.DeviceID != "meter2-info" {
+		t.Fatalf("寄存器 device_id 应覆盖从站配置: %v", r.DeviceID)
+	}
+	if r := byKey["t"]; r.interval != 2*time.Second || r.ByteOrder != "CDAB" {
+		t.Fatalf("未配置时应使用适配器的周期和字节序: %+v", r)
+	}
+	// 分组：从站 1 一组；从站 2 按周期分为 1s（0-1、200、300-307 地址相距较远，各自一组）和 1m；从站 3 一组
+	for _, g := range a.groups {
+		for _, m := range g.members {
+			if m.slaveID != g.slaveID || m.interval != g.interval || m.Type != g.regType {
+				t.Fatalf("不同从站或周期的寄存器不能合并: %+v", g)
+			}
+		}
+	}
+	if a.groups[0].slaveID != 1 || a.groups[len(a.groups)-1].slaveID != 3 {
+		t.Fatalf("分组应按从站排序")
+	}
+}
+
+func TestParseBitAndString(t *testing.T) {
+	bit := func(n int) *int { return &n }
+	g := &readGroup{start: 0}
+	raw := []byte{0x00, 0x08, 0x80, 0x00, 0x00, 0x01} // 寄存器0 = 0x0008，寄存器1-2 = 0x80000001
+	r := reg(0, "holding_register", "uint16", "b3")
+	r.Bit = bit(3)
+	if v, typ, err := extractValue(raw, g, r); err != nil || v != true || typ != model.TypeBool {
+		t.Fatalf("bit 3 = %v %v %v", v, typ, err)
+	}
+	r.Bit = bit(2)
+	if v, _, _ := extractValue(raw, g, r); v != false {
+		t.Fatalf("bit 2 = %v", v)
+	}
+	r32 := reg(1, "holding_register", "uint32", "b31")
+	r32.Bit = bit(31)
+	if v, _, _ := extractValue(raw, g, r32); v != true {
+		t.Fatalf("uint32 bit 31 = %v", v)
+	}
+	r32.Bit = bit(0)
+	if v, _, _ := extractValue(raw, g, r32); v != true {
+		t.Fatalf("uint32 bit 0 = %v", v)
+	}
+	// 字交换：CDAB 下寄存器1-2 表示 0x00018000，bit 0 为 0、bit 16 为 1
+	r32.ByteOrder = "CDAB"
+	if v, _, _ := extractValue(raw, g, r32); v != false {
+		t.Fatalf("CDAB bit 0 = %v", v)
+	}
+	r32.Bit = bit(16)
+	if v, _, _ := extractValue(raw, g, r32); v != true {
+		t.Fatalf("CDAB bit 16 = %v", v)
+	}
+
+	str := []byte("PM2200\x00\x00")
+	rs := reg(0, "holding_register", "string", "model")
+	rs.Length = 4
+	if v, typ, err := extractValue(str, g, rs); err != nil || v != "PM2200" || typ != model.TypeString {
+		t.Fatalf("string = %q %v %v", v, typ, err)
+	}
+	rs.ByteOrder = "BADC"
+	if v, _, _ := extractValue([]byte("BAC  D  "), g, rs); v != "AB CD" {
+		t.Fatalf("字节交换的字符串 = %q", v)
+	}
+	rs.Length = 10
+	if _, _, err := extractValue(str, g, rs); err == nil {
+		t.Fatalf("数据不足应报错")
+	}
+}
+
+// 一台从站掉线时不能影响同一总线上的其他从站：本轮跳过它剩下的分组，连续失败后暂停，恢复后继续采集
+func TestSlaveFaultIsolation(t *testing.T) {
+	r1a := reg(0, "holding_register", "uint16", "a")
+	r1b := reg(500, "holding_register", "uint16", "b") // 地址较远，单独一组
+	r2 := reg(0, "holding_register", "uint16", "c")
+	r2.slaveID, r2.DeviceID = 2, "dev2"
+	a, fc, fh := newTestAdapter(t, []register{r1a, r1b, r2})
+	fc.others[2] = map[uint16]uint16{0: 42}
+	fc.slaveFail[1] = errors.New("read tcp: i/o timeout")
+
+	now := time.Now()
+	ch := make(chan model.Point, 10)
+	reconnect, _ := a.pollGroups(ch, a.groups, now)
+	if reconnect {
+		t.Fatalf("还有从站在响应时不应重连")
+	}
+	if fc.slaveRequests[1] != 1 {
+		t.Fatalf("从站 1 超时后本轮应跳过它的其他分组, 请求 %d 次", fc.slaveRequests[1])
+	}
+	if atomic.LoadInt32(&fh.closes) != 1 {
+		t.Fatalf("超时后应重建底层连接，清掉迟到的响应")
+	}
+	got := collect(ch)
+	if got["c"].Value.(int64) != 42 || len(got) != 1 {
+		t.Fatalf("从站 2 应正常采集: %+v", got)
+	}
+	pc := got["c"]
+	if v, _ := pc.GetTag("slave_id"); v != "2" {
+		t.Fatalf("slave_id 标签 = %q", v)
+	}
+
+	// 连续 3 次失败后暂停
+	a.pollGroups(ch, a.groups, now)
+	a.pollGroups(ch, a.groups, now)
+	if !a.slaves[1].offline || fc.slaveRequests[1] != 3 {
+		t.Fatalf("连续失败后应标记离线: %+v, 请求 %d", a.slaves[1], fc.slaveRequests[1])
+	}
+	h, _ := a.Health()
+	if h.Status != "degraded" {
+		t.Fatalf("部分从站离线应为 degraded: %+v", h)
+	}
+	a.pollGroups(ch, a.groups, now.Add(50*time.Millisecond))
+	if fc.slaveRequests[1] != 3 {
+		t.Fatalf("暂停期间不应再请求离线从站")
+	}
+	// 暂停到期后重试，仍失败则暂停时间翻倍
+	a.pollGroups(ch, a.groups, now.Add(150*time.Millisecond))
+	if fc.slaveRequests[1] != 4 || a.slaves[1].backoff != 200*time.Millisecond {
+		t.Fatalf("到期后应重试一次并加倍暂停时间: 请求 %d, backoff %v", fc.slaveRequests[1], a.slaves[1].backoff)
+	}
+	// 恢复
+	delete(fc.slaveFail, 1)
+	fc.holding[0] = 7
+	collect(ch)
+	a.pollGroups(ch, a.groups, now.Add(time.Second))
+	if a.slaves[1].offline || a.slaves[1].fails != 0 {
+		t.Fatalf("恢复响应后应清除离线状态: %+v", a.slaves[1])
+	}
+	if got := collect(ch); got["a"].Value.(int64) != 7 || len(got) != 3 {
+		t.Fatalf("恢复后应采集全部数据: %+v", got)
+	}
+	if h, _ := a.Health(); h.Status != "healthy" {
+		t.Fatalf("全部恢复后应为 healthy: %+v", h)
+	}
+
+	// 异常码说明从站在线：不计入失败
+	fc.slaveFail[2] = &modbus.ModbusError{FunctionCode: 3, ExceptionCode: modbus.ExceptionCodeIllegalDataAddress}
+	for i := 0; i < 5; i++ {
+		a.pollGroups(ch, a.groups, now.Add(2*time.Second))
+	}
+	if a.slaves[2].offline || a.slaves[2].fails != 0 {
+		t.Fatalf("异常响应不应让从站离线: %+v", a.slaves[2])
+	}
+}
+
+func TestPerRegisterIntervals(t *testing.T) {
+	fast := reg(0, "holding_register", "uint16", "fast")
+	slow := reg(1, "holding_register", "uint16", "slow")
+	fast.interval = 20 * time.Millisecond
+	slow.interval = 200 * time.Millisecond
+	a, _, _ := newTestAdapter(t, []register{fast, slow})
+	if len(a.groups) != 2 {
+		t.Fatalf("不同周期的寄存器应分开读取: %d", len(a.groups))
+	}
+	ch := make(chan model.Point, 1000)
+	if err := a.Start(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(430 * time.Millisecond)
+	a.Stop()
+	counts := map[string]int{}
+	for len(ch) > 0 {
+		counts[(<-ch).Key]++
+	}
+	// 430ms 内：fast 约 22 次，slow 3 次（0、200、400ms）
+	if counts["slow"] < 2 || counts["slow"] > 4 {
+		t.Fatalf("slow 采集次数 = %d", counts["slow"])
+	}
+	if counts["fast"] < 10 {
+		t.Fatalf("fast 采集次数 = %d", counts["fast"])
 	}
 }

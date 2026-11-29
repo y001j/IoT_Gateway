@@ -16,7 +16,7 @@ import (
 
 // SinkStats 定义了连接器的统计信息
 type SinkStats struct {
-	// 64-bit fields first for ARM32 alignment
+	// 发布计数和其他字段均由 BaseSink.statsMutex 保护。
 	MessagesTotal  int64 `json:"messages_total"`
 	MessagesFailed int64 `json:"messages_failed"`
 	// Other fields
@@ -59,17 +59,15 @@ type StandardConfig struct {
 
 // BaseSink 提供了所有连接器的基础实现
 type BaseSink struct {
-	// stats 必须是第一个字段：其中的 int64 计数器被 sync/atomic 访问，在 32 位 ARM 上要求 8 字节对齐。
-	// 以前排在 name、sinkType、running 之后（偏移 20），在 ARMv7 上所有连接器写数据时都会
-	// panic: unaligned 64-bit atomic operation。BaseSink 由 NewBaseSink 在堆上分配，起始地址 8 字节对齐。
-	stats      SinkStats
-	name       string
-	sinkType   string
-	running    int32 // 使用atomic操作
-	statsMutex sync.RWMutex
-	tags       map[string]string
-	batchSize  int
-	bufferSize int
+	stats            SinkStats
+	name             string
+	sinkType         string
+	running          int32 // 使用atomic操作
+	statsMutex       sync.RWMutex
+	averagePublishMS float64
+	tags             map[string]string
+	batchSize        int
+	bufferSize       int
 }
 
 // NewBaseSink 创建一个新的基础连接器
@@ -119,15 +117,17 @@ func (b *BaseSink) GetStats() SinkStats {
 
 // IncrementMessageCount 增加消息计数
 func (b *BaseSink) IncrementMessageCount() {
-	atomic.AddInt64(&b.stats.MessagesTotal, 1)
 	b.statsMutex.Lock()
+	b.stats.MessagesTotal++
 	b.stats.LastMessage = time.Now()
 	b.statsMutex.Unlock()
 }
 
 // IncrementFailedCount 增加失败计数
 func (b *BaseSink) IncrementFailedCount() {
-	atomic.AddInt64(&b.stats.MessagesFailed, 1)
+	b.statsMutex.Lock()
+	b.stats.MessagesFailed++
+	b.statsMutex.Unlock()
 }
 
 // SetLastError 设置最后一个错误
@@ -249,7 +249,7 @@ func (b *BaseSink) GetMetrics() (interface{}, error) {
 		LastPublishTime:     b.stats.LastMessage,
 		ConnectionUptime:    0, // 基础实现暂时不提供运行时间
 		LastError:           b.stats.LastError,
-		AverageResponseTime: 0, // 基础实现暂时不提供响应时间
+		AverageResponseTime: b.averagePublishMS,
 	}, nil
 }
 
@@ -271,7 +271,10 @@ func (b *BaseSink) SafePublishBatch(batch []model.Point, publishFunc func([]mode
 
 	if err != nil {
 		// 发布失败，记录错误
-		b.SetLastError(err)
+		b.statsMutex.Lock()
+		b.stats.MessagesFailed++
+		b.stats.LastError = err.Error()
+		b.statsMutex.Unlock()
 		log.Warn().
 			Str("sink", b.name).
 			Int("batch_size", len(batch)).
@@ -281,15 +284,22 @@ func (b *BaseSink) SafePublishBatch(batch []model.Point, publishFunc func([]mode
 	}
 
 	// 发布成功，更新统计信息
-	b.IncrementMessageCount()
+	now := time.Now()
+	elapsedMS := float64(now.Sub(operationStart).Nanoseconds()) / 1e6
 	b.statsMutex.Lock()
-	b.stats.LastMessage = time.Now()
+	b.stats.MessagesTotal++
+	b.stats.LastMessage = now
+	if b.averagePublishMS == 0 {
+		b.averagePublishMS = elapsedMS
+	} else {
+		b.averagePublishMS += 0.2 * (elapsedMS - b.averagePublishMS)
+	}
 	b.statsMutex.Unlock()
 
 	log.Debug().
 		Str("sink", b.name).
 		Int("batch_size", len(batch)).
-		Float64("response_time_ms", float64(time.Since(operationStart).Nanoseconds())/1000000.0).
+		Float64("response_time_ms", elapsedMS).
 		Msg("发布数据成功")
 
 	return nil

@@ -76,7 +76,7 @@ const actionTypeMapping: { [key: string]: { [key: string]: string } } = {
 const ActionFormBuilder: React.FC<ActionFormBuilderProps> = ({
   value = [],
   onChange,
-  availableActionTypes = ['alert', 'transform', 'filter', 'aggregate', 'forward'],
+  availableActionTypes = ['alert', 'transform', 'filter', 'aggregate', 'forward', 'write'],
   customActionOptions = [],
   dataTypeName = '数据'
 }) => {
@@ -231,6 +231,48 @@ const ActionFormBuilder: React.FC<ActionFormBuilderProps> = ({
           required: true,
           placeholder: 'iot.processed.{{device_id}}',
           description: '支持模板变量，如 {{device_id}}, {{key}}'
+        }
+      }
+    },
+    {
+      value: 'write',
+      label: '写入设备',
+      description: '把值写入设备（只能写入配置为 writable 的数据点）',
+      configSchema: {
+        device_id: {
+          type: 'string' as const,
+          label: '目标设备',
+          required: true,
+          placeholder: 'fan_1',
+          description: '可以用 {{device_id}} 表示触发规则的设备'
+        },
+        key: {
+          type: 'string' as const,
+          label: '目标数据点',
+          required: true,
+          placeholder: 'on'
+        },
+        value: {
+          type: 'string' as const,
+          label: '写入值',
+          placeholder: 'true、false、数值或文本',
+          description: '开关量写 true/false；与"写入表达式"二选一'
+        },
+        value_expression: {
+          type: 'string' as const,
+          label: '写入表达式',
+          placeholder: 'value * 0.5',
+          description: '按触发数据点计算写入值；与"写入值"二选一'
+        },
+        reset_value: {
+          type: 'string' as const,
+          label: '恢复值',
+          placeholder: '规则不满足时写入，留空不写'
+        },
+        throttle: {
+          type: 'string' as const,
+          label: '最小写入间隔',
+          placeholder: '10s'
         }
       }
     }
@@ -602,7 +644,8 @@ const ActionFormBuilder: React.FC<ActionFormBuilderProps> = ({
       transform: <SwapOutlined style={{ color: '#52c41a' }} />,
       filter: <FilterOutlined style={{ color: '#1890ff' }} />,
       aggregate: <FunctionOutlined style={{ color: '#722ed1' }} />,
-      forward: <SendOutlined style={{ color: '#13c2c2' }} />
+      forward: <SendOutlined style={{ color: '#13c2c2' }} />,
+      write: <SettingOutlined style={{ color: '#eb2f96' }} />
     };
     return iconMap[actionType] || <SettingOutlined style={{ color: '#666666' }} />;
   };
@@ -613,7 +656,8 @@ const ActionFormBuilder: React.FC<ActionFormBuilderProps> = ({
       transform: '#52c41a',
       filter: '#1890ff',
       aggregate: '#722ed1',
-      forward: '#13c2c2'
+      forward: '#13c2c2',
+      write: '#eb2f96'
     };
     return colorMap[actionType] || '#666666';
   };

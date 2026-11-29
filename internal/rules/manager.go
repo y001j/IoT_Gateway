@@ -289,13 +289,80 @@ func ValidateRule(rule *Rule) error {
 		return fmt.Errorf("条件验证失败: %w", err)
 	}
 
-	// 验证动作
+	// 验证动作：类型必须已知，配置按类型校验（以前只检查类型不为空，配置错误要到运行时才暴露）
 	for i, action := range rule.Actions {
-		if action.Type == "" {
-			return fmt.Errorf("动作[%d]类型不能为空", i)
+		if err := ValidateAction(&action); err != nil {
+			return fmt.Errorf("动作[%d] %w", i, err)
 		}
 	}
 
+	return nil
+}
+
+// builtinActionTypes 规则支持的动作类型
+var builtinActionTypes = map[string]bool{"alert": true, "filter": true, "transform": true, "aggregate": true, "forward": true, "write": true}
+
+var (
+	actionValidatorsMu sync.RWMutex
+	actionValidators   = map[string]func(map[string]interface{}) error{}
+	customActionTypes  = map[string]bool{} // 通过 RegisterActionHandler 注册的自定义动作类型
+)
+
+// registerCustomActionType 自定义动作处理器注册后，该类型的规则也能通过校验
+func registerCustomActionType(actionType string) {
+	if builtinActionTypes[actionType] {
+		return
+	}
+	actionValidatorsMu.Lock()
+	customActionTypes[actionType] = true
+	actionValidatorsMu.Unlock()
+}
+
+// RegisterActionValidator 注册动作配置校验函数（actions 包在 init 中注册 filter/transform/aggregate/forward 的校验）
+func RegisterActionValidator(actionType string, fn func(map[string]interface{}) error) {
+	actionValidatorsMu.Lock()
+	defer actionValidatorsMu.Unlock()
+	actionValidators[actionType] = fn
+}
+
+// ValidateAction 校验单个动作的类型和配置
+func ValidateAction(action *Action) error {
+	if action.Type == "" {
+		return fmt.Errorf("类型不能为空")
+	}
+	actionValidatorsMu.RLock()
+	custom := customActionTypes[action.Type]
+	actionValidatorsMu.RUnlock()
+	if !builtinActionTypes[action.Type] && !custom {
+		return fmt.Errorf("不支持的动作类型 %q（可选 alert、filter、transform、aggregate、forward、write）", action.Type)
+	}
+	if err := validateActionOptions(action); err != nil {
+		return err
+	}
+	if action.Type == "write" {
+		if _, err := parseWriteSpec(action.Config); err != nil {
+			return fmt.Errorf("(write) 配置无效: %w", err)
+		}
+		return nil
+	}
+	if action.Type == "alert" {
+		if _, err := parseAlertSpec(action.Config); err != nil {
+			return fmt.Errorf("(alert) 配置无效: %w", err)
+		}
+		return nil
+	}
+	actionValidatorsMu.RLock()
+	fn := actionValidators[action.Type]
+	actionValidatorsMu.RUnlock()
+	if fn != nil {
+		cfg := action.Config
+		if cfg == nil {
+			cfg = map[string]interface{}{}
+		}
+		if err := fn(cfg); err != nil {
+			return fmt.Errorf("(%s) 配置无效: %w", action.Type, err)
+		}
+	}
 	return nil
 }
 
@@ -330,10 +397,12 @@ func ValidateCondition(condition *Condition) error {
 		if condition.Expression == "" {
 			return fmt.Errorf("表达式条件必须指定expression")
 		}
-	case "lua":
-		if condition.Script == "" {
-			return fmt.Errorf("Lua条件必须指定script")
+		if err := ValidateExpressionSyntax(condition.Expression); err != nil {
+			return err
 		}
+	case "lua":
+		// 以前能通过校验，但求值未实现，规则每次评估都报错、永远不会匹配
+		return fmt.Errorf("lua 条件暂未实现，请使用 expression 条件")
 	default:
 		return fmt.Errorf("不支持的条件类型: %s", condition.Type)
 	}

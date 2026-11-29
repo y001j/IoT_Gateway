@@ -396,6 +396,7 @@ func (p *ISPAdapterProxy) handleDataMessage(msg *ISPMessage, ch chan<- model.Poi
 			case ch <- *internalPoint:
 				// 成功发送，更新指标
 				p.IncrementDataPoints()
+				p.ObserveDataPoint(*internalPoint)
 				log.Debug().
 					Str("name", p.Name()).
 					Str("key", internalPoint.Key).

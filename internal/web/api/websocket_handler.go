@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
+	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/web/models"
 	"github.com/y001j/iot-gateway/internal/web/services"
 )
@@ -476,7 +477,7 @@ func (h *WebSocketHandler) sendToClient(clientID string, messageType string, dat
 // sendWelcomeMessage sends welcome message to newly connected client
 func (h *WebSocketHandler) sendWelcomeMessage(client *WebSocketClient) {
 	welcomeData := map[string]interface{}{
-		"message":     "欢迎连接到IoT网关实时数据服务",
+		"message":     "欢迎连接到麦恩数驿实时数据服务",
 		"client_id":   client.ID,
 		"username":    client.Username,
 		"server_time": time.Now(),
@@ -530,40 +531,34 @@ func (h *WebSocketHandler) subscribeToNATSData() {
 
 	// 订阅IoT数据流，使用智能限流器
 	_, err := h.natsConn.Subscribe("iot.data.>", func(msg *nats.Msg) {
-		log.Debug().Str("subject", msg.Subject).Msg("WebSocket处理器收到IoT数据消息")
-		var data map[string]interface{}
-		if err := json.Unmarshal(msg.Data, &data); err == nil {
-			// 检查是否有客户端连接
-			h.mutex.RLock()
-			clientCount := len(h.clients)
-			h.mutex.RUnlock()
-
-			if clientCount == 0 {
-				return // 没有客户端，跳过处理
-			}
-
-			// 提取传感器ID
-			sensorID := "unknown"
-			if deviceID, ok := data["device_id"].(string); ok {
-				sensorID = deviceID
-			}
-
-			// 设置消息优先级
-			priority := 1 // 默认普通优先级
-			if strings.Contains(msg.Subject, "alert") || strings.Contains(msg.Subject, "alarm") {
-				priority = 2 // 高优先级
-			}
-
-			// 使用智能限流器检查是否应该推送
-			if h.throttler.ShouldPush(sensorID, priority) {
-				// 增强数据格式，包含类型信息和派生值
-				enhancedData := h.enhanceIoTData(data)
-				h.smartBroadcastMessage("iot_data", map[string]interface{}{
-					"subject": msg.Subject,
-					"data":    enhancedData,
-				})
-			}
+		// 先判断有没有客户端、是否被限流，再解析 JSON：以前每条消息都先解析，
+		// 没有人打开页面时也在逐条解析全部采集数据
+		h.mutex.RLock()
+		clientCount := len(h.clients)
+		h.mutex.RUnlock()
+		if clientCount == 0 {
+			return
 		}
+
+		// 主题 iot.data.<设备>.<键>，设备 ID 按 model.EncodeSubjectToken 转义
+		sensorID := "unknown"
+		if parts := strings.SplitN(msg.Subject, ".", 4); len(parts) >= 3 {
+			sensorID = model.DecodeSubjectToken(parts[2])
+		}
+		if !h.throttler.ShouldPush(sensorID, 1) {
+			return
+		}
+
+		var data map[string]interface{}
+		if err := json.Unmarshal(msg.Data, &data); err != nil {
+			return
+		}
+		// 增强数据格式，包含类型信息和派生值
+		enhancedData := h.enhanceIoTData(data)
+		h.smartBroadcastMessage("iot_data", map[string]interface{}{
+			"subject": msg.Subject,
+			"data":    enhancedData,
+		})
 	})
 
 	if err != nil {
@@ -591,6 +586,22 @@ func (h *WebSocketHandler) subscribeToNATSData() {
 		}
 	}); err != nil {
 		log.Error().Err(err).Msg("订阅规则引擎事件失败")
+	}
+
+	// 订阅告警变更事件（告警服务发布，类型为 alert_created/alert_updated/alert_resolved/alert_deleted）。
+	// 以前没有订阅这个主题，前端收不到实时告警，告警统计不会自动刷新
+	if _, err := h.natsConn.Subscribe(services.FrontendAlertSubject, func(msg *nats.Msg) {
+		var ev map[string]interface{}
+		if err := json.Unmarshal(msg.Data, &ev); err != nil {
+			return
+		}
+		eventType, _ := ev["type"].(string)
+		if !strings.HasPrefix(eventType, "alert_") {
+			return
+		}
+		h.smartBroadcastMessage(eventType, ev)
+	}); err != nil {
+		log.Error().Err(err).Msg("订阅告警变更事件失败")
 	}
 
 	// 订阅系统事件
@@ -644,7 +655,10 @@ func (h *WebSocketHandler) smartBroadcastMessage(messageType string, data interf
 		// 检查客户端是否订阅了此类型的数据
 		client.subsMutex.RLock()
 		shouldSend := false
-		if len(client.subscriptions) == 0 {
+		if strings.HasPrefix(messageType, "alert_") {
+			// 告警变更事件量小且所有页面都需要（列表、统计、仪表盘），不受订阅类型限制
+			shouldSend = true
+		} else if len(client.subscriptions) == 0 {
 			// 没有订阅，默认发送（向后兼容）
 			shouldSend = true
 		} else {

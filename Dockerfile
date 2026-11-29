@@ -8,8 +8,8 @@ WORKDIR /app/frontend
 # 复制前端依赖文件
 COPY web/frontend/package*.json ./
 
-# 安装依赖
-RUN npm ci --only=production
+# 安装依赖（构建需要 devDependencies 中的 vite/typescript）
+RUN npm ci
 
 # 复制前端源代码
 COPY web/frontend/ .
@@ -55,8 +55,11 @@ RUN addgroup -g 1001 -S iot && \
 # 复制二进制文件
 COPY --from=backend-builder /app/gateway .
 
-# 复制配置文件示例
-COPY --from=backend-builder /app/config_rule_engine_test.yaml ./config.yaml
+# 复制配置文件（运行时可用 -v ./config.yaml:/app/config.yaml 覆盖）
+COPY --from=backend-builder /app/config.yaml ./config.yaml
+
+# 前端构建产物：网关不提供静态页面，可由 Nginx 等托管（见 README 的部署说明）
+COPY --from=backend-builder /app/web/frontend/dist ./web/frontend/dist
 
 # 复制规则文件
 COPY --from=backend-builder /app/rules ./rules

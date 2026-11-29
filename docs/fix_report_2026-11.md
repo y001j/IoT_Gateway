@@ -1,5 +1,7 @@
 # 修复报告：根据评审结果完善程序与补充单元测试
 
+> 历史记录：本文记录 2026-11-24 的修改，之后的代码可能已有变化，当前行为以 [文档目录](README.md) 中的其他文档为准。
+
 - 日期：2026-11-24
 - 依据：`docs/project_review_2026-11.md`
 - 验证结果：`go build ./...`、`go vet ./...`、`gofmt -s -l .`（无输出）全部通过；`go test -race ./...` 21 个测试包全部通过；`GOOS=linux GOARCH=arm GOARM=7` 与 `GOARCH=arm64` 交叉编译通过。

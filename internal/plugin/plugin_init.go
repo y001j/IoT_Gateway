@@ -7,9 +7,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/y001j/iot-gateway/internal/southbound"
-
-	// 导入mock包以确保其init()函数被调用，注册MockAdapter到全局Registry
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 // initAdapters 初始化所有适配器
@@ -58,7 +55,7 @@ func (m *Manager) initAdapters() error {
 		// 首先尝试从loader中查找适配器
 		log.Info().Str("name", name).Str("type", adapterType).Msg("查找适配器")
 
-		// 统一使用标准Registry机制，移除mock类型的硬编码特殊处理
+		// 使用注册表或插件加载器查找适配器
 		{
 			// 尝试多种可能的键名来查找适配器
 			possibleKeys := []string{adapterType, name, adapterType + "-adapter", adapterType + "-sidecar"}

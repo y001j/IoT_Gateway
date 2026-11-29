@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => {
   // 加载环境变量
   const env = loadEnv(mode, process.cwd(), '')
+  const webTarget = env.VITE_WEB_API_URL || env.WEB_API_URL || 'http://localhost:8081'
   
   return {
   plugins: [react()],
@@ -20,27 +21,41 @@ export default defineConfig(({ mode }) => {
     port: 3000,
     host: true,
     proxy: {
+      // WebSocket（必须在 '/api' 之前）。前端连接同源的 /api/v1/ws/realtime，由这里转发到网关。
+      // 以前前端直连 ws://localhost:8081：连接前的 fetch 端点测试被浏览器的跨域限制拦截，
+      // WebSocket 握手的 Origin（:3000）也通不过后端的同源校验，页面一直显示"连接已断开"
+      '/api/v1/ws': {
+        target: webTarget,
+        ws: true,
+        changeOrigin: true,
+        secure: false,
+        configure: (proxy) => {
+          // changeOrigin 把 Host 改成了网关地址，Origin 也要一致才能通过后端的同源校验（仅本地开发服务器）
+          proxy.on('proxyReqWs', (proxyReq) => {
+            proxyReq.setHeader('origin', new URL(webTarget).origin);
+          });
+          proxy.on('error', (err) => console.log('WebSocket代理错误:', err.message));
+        },
+      },
       '/api': {
-        target: env.VITE_WEB_API_URL || env.WEB_API_URL || 'http://localhost:8081',  // Web API服务端口
+        target: webTarget,  // Web API服务端口
         changeOrigin: true,
         secure: false,
         configure: (proxy) => {
           proxy.on('error', (err) => {
             console.log('API代理错误:', err);
-            console.log('尝试连接到:', env.VITE_WEB_API_URL || env.WEB_API_URL || 'http://localhost:8081');
+            console.log('尝试连接到:', webTarget);
           });
           proxy.on('proxyReq', (proxyReq, req, _res) => {
-            console.log('API代理请求:', req.method, req.url, '-> ' + (env.VITE_WEB_API_URL || env.WEB_API_URL || 'http://localhost:8081') + req.url);
+            console.log('API代理请求:', req.method, req.url, '-> ' + webTarget + req.url);
           });
           proxy.on('proxyRes', (proxyRes, req, _res) => {
             console.log('API代理响应:', proxyRes.statusCode, req.url);
           });
         },
-        // 移除 WebSocket 支持，防止代理层疯狂重连
-        // ws: true,  
       },
       '/health': {
-        target: 'http://localhost:8081',
+        target: webTarget,
         changeOrigin: true,
         secure: false,
       },
@@ -58,12 +73,6 @@ export default defineConfig(({ mode }) => {
           });
         },
       },
-      // 完全移除 WebSocket 代理配置，让前端直接连接
-      // '/ws': {
-      //   target: 'ws://localhost:8081',    // WebSocket服务的端口
-      //   ws: true,
-      //   changeOrigin: true,
-      // },
     },
   },
   build: {

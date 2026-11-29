@@ -3,7 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
-	"sync"
+	"sort"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -13,23 +13,13 @@ import (
 	"github.com/y001j/iot-gateway/internal/web/models"
 )
 
-// AdapterMonitoringService 适配器监控服务
-// RestartAdapter 通过插件管理器重启适配器
-func (s *AdapterMonitoringService) RestartAdapter(name string) error {
-	if s.pluginManager == nil {
-		return fmt.Errorf("插件管理器不可用")
-	}
-	return s.pluginManager.RestartPlugin(name)
-}
+// noDataThreshold 运行中的适配器超过这么久没有数据时，诊断给出警告
+const noDataThreshold = 2 * time.Minute
 
+// AdapterMonitoringService 适配器监控服务。状态在查询时从插件实例读取。
+// 以前后台定时缓存一份，停用的实例看不到，健康状态和响应时间多为推测值
 type AdapterMonitoringService struct {
 	pluginManager plugin.PluginManager
-	natsConn      *nats.Conn
-
-	// 监控数据存储
-	adapterMetrics map[string]*AdapterRuntimeMetrics
-	sinkMetrics    map[string]*SinkRuntimeMetrics
-	metricsLock    sync.RWMutex
 	// flows 按需统计的数据流（见 dataFlowTracker）
 	flows *dataFlowTracker
 
@@ -37,50 +27,32 @@ type AdapterMonitoringService struct {
 	metricsInterval   time.Duration
 	retentionDuration time.Duration
 
-	// 启动时间跟踪
-	adapterStartTimes map[string]time.Time
-	sinkStartTimes    map[string]time.Time
-	startTimesLock    sync.RWMutex
-
 	// 停止信号
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-// AdapterRuntimeMetrics 适配器运行时指标
-type AdapterRuntimeMetrics struct {
-	Name            string
-	Type            string
-	Status          string
-	StartTime       time.Time
-	LastDataTime    time.Time
-	DataPointsCount int64
-	ErrorsCount     int64
-	LastError       string
-	ResponseTimes   []float64 // 响应时间历史(毫秒)
-	Health          string
-	HealthMessage   string
-	Config          map[string]interface{}
-	Tags            map[string]string
-	LastUpdateTime  time.Time
+// instanceSnapshot 一个插件实例当前的状态和指标
+type instanceSnapshot struct {
+	plugin.InstanceStatus
+	health, healthMessage string
+	count, errors         int64 // 适配器：采集的数据点数；连接器：发布次数
+	lastData              time.Time
+	lastError             string
+	responseMS            float64
 }
 
-// SinkRuntimeMetrics 连接器运行时指标
-type SinkRuntimeMetrics struct {
-	Name              string
-	Type              string
-	Status            string
-	StartTime         time.Time
-	LastPublishTime   time.Time
-	MessagesPublished int64
-	ErrorsCount       int64
-	LastError         string
-	ResponseTimes     []float64 // 响应时间历史(毫秒)
-	Health            string
-	HealthMessage     string
-	Config            map[string]interface{}
-	Tags              map[string]string
-	LastUpdateTime    time.Time
+// RestartAdapter 通过插件管理器重启适配器
+func (s *AdapterMonitoringService) RestartAdapter(name string) error {
+	if s.pluginManager == nil {
+		return fmt.Errorf("插件管理器不可用")
+	}
+	for _, inst := range s.pluginManager.InstanceStatuses() {
+		if inst.Name == name && inst.Kind == string(plugin.TypeAdapter) {
+			return s.pluginManager.RestartPlugin(name)
+		}
+	}
+	return fmt.Errorf("适配器 %s 不存在", name)
 }
 
 // NewAdapterMonitoringService 创建适配器监控服务
@@ -89,12 +61,7 @@ func NewAdapterMonitoringService(pluginManager plugin.PluginManager, natsConn *n
 
 	service := &AdapterMonitoringService{
 		pluginManager:     pluginManager,
-		natsConn:          natsConn,
-		adapterMetrics:    make(map[string]*AdapterRuntimeMetrics),
-		sinkMetrics:       make(map[string]*SinkRuntimeMetrics),
 		flows:             newDataFlowTracker(natsConn),
-		adapterStartTimes: make(map[string]time.Time),
-		sinkStartTimes:    make(map[string]time.Time),
 		metricsInterval:   10 * time.Second,
 		retentionDuration: 24 * time.Hour,
 		ctx:               ctx,
@@ -107,7 +74,7 @@ func NewAdapterMonitoringService(pluginManager plugin.PluginManager, natsConn *n
 	return service
 }
 
-// startMonitoring 开始监控
+// startMonitoring 周期性记录数据流快照
 func (s *AdapterMonitoringService) startMonitoring() {
 	ticker := time.NewTicker(s.metricsInterval)
 	defer ticker.Stop()
@@ -117,7 +84,6 @@ func (s *AdapterMonitoringService) startMonitoring() {
 		case <-s.ctx.Done():
 			return
 		case now := <-ticker.C:
-			s.collectMetrics()
 			s.flows.snapshot(now)
 			s.flows.stopIfIdle(now)
 			s.cleanupOldMetrics()
@@ -125,265 +91,188 @@ func (s *AdapterMonitoringService) startMonitoring() {
 	}
 }
 
-// collectMetrics 收集指标
-func (s *AdapterMonitoringService) collectMetrics() {
-	// 按运行中的实例统计。以前遍历 GetPlugins()（插件类型，如 mock），再用类型名查找
-	// 按实例名（如 mock1）保存的适配器，实例名与类型不同时拿不到任何详细指标
-	adapters, sinks := s.pluginManager.RunningInstances()
-
-	s.metricsLock.Lock()
-	defer s.metricsLock.Unlock()
-
-	now := time.Now()
-	for name, typ := range adapters {
-		s.updateAdapterMetrics(&plugin.Meta{Name: name, Type: typ, Status: "running"}, now)
-	}
-	for name, typ := range sinks {
-		s.updateSinkMetrics(&plugin.Meta{Name: name, Type: typ, Status: "running"}, now)
-	}
-	// 之前记录过、现在已停止的实例
-	for name, m := range s.adapterMetrics {
-		if _, ok := adapters[name]; !ok {
-			s.updateAdapterMetrics(&plugin.Meta{Name: name, Type: m.Type, Status: "stopped"}, now)
-		}
-	}
-	for name, m := range s.sinkMetrics {
-		if _, ok := sinks[name]; !ok {
-			s.updateSinkMetrics(&plugin.Meta{Name: name, Type: m.Type, Status: "stopped"}, now)
-		}
-	}
-}
-
-// updateAdapterMetrics 更新适配器指标
-func (s *AdapterMonitoringService) updateAdapterMetrics(pluginMeta *plugin.Meta, now time.Time) {
-	name := pluginMeta.Name
-
-	// 获取或创建指标记录
-	metrics, exists := s.adapterMetrics[name]
-	if !exists {
-		s.startTimesLock.RLock()
-		startTime, hasStartTime := s.adapterStartTimes[name]
-		s.startTimesLock.RUnlock()
-
-		if !hasStartTime {
-			startTime = now
-		}
-
-		metrics = &AdapterRuntimeMetrics{
-			Name:           name,
-			Type:           pluginMeta.Type,
-			Status:         pluginMeta.Status,
-			StartTime:      startTime,
-			ResponseTimes:  make([]float64, 0),
-			Health:         "unknown",
-			HealthMessage:  "初始化中",
-			Config:         make(map[string]interface{}),
-			Tags:           make(map[string]string),
-			LastUpdateTime: now,
-		}
-		s.adapterMetrics[name] = metrics
-	}
-
-	// 更新基本状态
-	metrics.Status = pluginMeta.Status
-	metrics.LastUpdateTime = now
-
-	// 如果适配器正在运行，尝试获取详细指标
-	if pluginMeta.Status == "running" {
-		if adapter, ok := s.pluginManager.GetAdapter(name); ok {
-			s.updateAdapterDetailedMetrics(adapter, metrics)
-		}
-	} else {
-		metrics.Health = "stopped"
-		metrics.HealthMessage = "适配器已停止"
-	}
-}
-
-// updateAdapterDetailedMetrics 更新适配器详细指标
-func (s *AdapterMonitoringService) updateAdapterDetailedMetrics(adapterInterface interface{}, metrics *AdapterRuntimeMetrics) {
-	// 尝试获取扩展适配器接口
-	if extAdapter, ok := adapterInterface.(southbound.ExtendedAdapter); ok {
-		// 有扩展接口，可以获取详细指标
-		// 获取健康状态
-		if health, err := extAdapter.Health(); err == nil {
-			metrics.Health = health.Status
-			metrics.HealthMessage = health.Message
-		} else {
-			metrics.Health = "unhealthy"
-			metrics.HealthMessage = fmt.Sprintf("健康检查失败: %v", err)
-		}
-
-		// 获取运行指标
-		raw, err := extAdapter.GetMetrics()
-		if p, ok := raw.(*southbound.AdapterMetrics); ok && p != nil {
-			raw = *p
-		}
-		if adapterMetrics, ok := raw.(southbound.AdapterMetrics); err == nil && ok {
-			metrics.DataPointsCount = adapterMetrics.DataPointsCollected
-			metrics.ErrorsCount = adapterMetrics.ErrorsCount
-			metrics.LastError = adapterMetrics.LastError
-
-			if !adapterMetrics.LastDataPointTime.IsZero() {
-				metrics.LastDataTime = adapterMetrics.LastDataPointTime
-			}
-		}
-
-		// 获取最后错误
-		if lastErr := extAdapter.GetLastError(); lastErr != nil {
-			metrics.LastError = lastErr.Error()
-		}
-	} else {
-		// 基础适配器，只能获取基本信息
-		if _, ok := adapterInterface.(southbound.Adapter); ok {
-			metrics.Health = "healthy"
-			metrics.HealthMessage = "适配器运行正常"
-
-			// 基础适配器没有详细指标，设置默认值
-			if metrics.LastDataTime.IsZero() {
-				metrics.LastDataTime = time.Now()
-			}
-		}
-	}
-}
-
-// updateSinkMetrics 更新连接器指标
-func (s *AdapterMonitoringService) updateSinkMetrics(pluginMeta *plugin.Meta, now time.Time) {
-	name := pluginMeta.Name
-
-	// 获取或创建指标记录
-	metrics, exists := s.sinkMetrics[name]
-	if !exists {
-		s.startTimesLock.RLock()
-		startTime, hasStartTime := s.sinkStartTimes[name]
-		s.startTimesLock.RUnlock()
-
-		if !hasStartTime {
-			startTime = now
-		}
-
-		metrics = &SinkRuntimeMetrics{
-			Name:           name,
-			Type:           pluginMeta.Type,
-			Status:         pluginMeta.Status,
-			StartTime:      startTime,
-			ResponseTimes:  make([]float64, 0),
-			Health:         "unknown",
-			HealthMessage:  "初始化中",
-			Config:         make(map[string]interface{}),
-			Tags:           make(map[string]string),
-			LastUpdateTime: now,
-		}
-		s.sinkMetrics[name] = metrics
-	}
-
-	// 更新基本状态
-	metrics.Status = pluginMeta.Status
-	metrics.LastUpdateTime = now
-
-	// 如果连接器正在运行，尝试获取详细指标
-	if pluginMeta.Status == "running" {
-		if sinkInterface, ok := s.pluginManager.GetSink(name); ok {
-			s.updateSinkDetailedMetrics(sinkInterface, metrics)
-		}
-	} else {
-		metrics.Health = "stopped"
-		metrics.HealthMessage = "连接器已停止"
-	}
-}
-
-// updateSinkDetailedMetrics 更新连接器详细指标
-func (s *AdapterMonitoringService) updateSinkDetailedMetrics(sinkInterface interface{}, metrics *SinkRuntimeMetrics) {
-	// 连接器通常没有扩展接口，设置基本健康状态
-	if _, ok := sinkInterface.(northbound.Sink); ok {
-		metrics.Health = "healthy"
-		metrics.HealthMessage = "连接器运行正常"
-
-		// 基础连接器没有详细指标，保持现有数据
-		if metrics.LastPublishTime.IsZero() {
-			metrics.LastPublishTime = time.Now()
-		}
-	}
-}
-
-// cleanupOldMetrics 清理旧指标
+// cleanupOldMetrics 清理长时间没有数据的序列
 func (s *AdapterMonitoringService) cleanupOldMetrics() {
-	s.metricsLock.Lock()
-	defer s.metricsLock.Unlock()
-
-	now := time.Now()
-
-	// 清理长时间没有数据的序列
-	s.flows.cleanup(now, s.retentionDuration)
-
-	// 清理适配器指标中的旧响应时间数据
-	for _, metrics := range s.adapterMetrics {
-		if len(metrics.ResponseTimes) > 100 {
-			metrics.ResponseTimes = metrics.ResponseTimes[len(metrics.ResponseTimes)-100:]
-		}
-	}
-
-	// 清理连接器指标中的旧响应时间数据
-	for _, metrics := range s.sinkMetrics {
-		if len(metrics.ResponseTimes) > 100 {
-			metrics.ResponseTimes = metrics.ResponseTimes[len(metrics.ResponseTimes)-100:]
-		}
-	}
+	s.flows.cleanup(time.Now(), s.retentionDuration)
 }
 
-// GetAdapterStatus 获取适配器状态列表
+// snapshot 读取一个实例的状态
+func (s *AdapterMonitoringService) snapshot(inst plugin.InstanceStatus) instanceSnapshot {
+	snap := instanceSnapshot{InstanceStatus: inst}
+	switch {
+	case !inst.Running && inst.Enabled:
+		snap.health, snap.healthMessage = "unhealthy", "已启用但未运行（启动失败或已被停止）"
+		return snap
+	case !inst.Running:
+		snap.health, snap.healthMessage = "unknown", "未启用"
+		return snap
+	}
+	snap.health, snap.healthMessage = "unknown", "该插件不提供健康检查"
+
+	var component interface{}
+	if inst.Kind == string(plugin.TypeAdapter) {
+		if a, ok := s.pluginManager.GetAdapter(inst.Name); ok {
+			component = a
+		}
+	} else if sink, ok := s.pluginManager.GetSink(inst.Name); ok {
+		component = sink
+	}
+
+	switch h := component.(type) {
+	case interface {
+		Health() (southbound.HealthStatus, error)
+	}:
+		if st, err := h.Health(); err != nil {
+			snap.health, snap.healthMessage = "unhealthy", fmt.Sprintf("健康检查失败: %v", err)
+		} else {
+			snap.health, snap.healthMessage = st.Status, st.Message
+		}
+	case interface {
+		Health() (northbound.SinkHealthStatus, error)
+	}:
+		if st, err := h.Health(); err != nil {
+			snap.health, snap.healthMessage = "unhealthy", fmt.Sprintf("健康检查失败: %v", err)
+		} else {
+			snap.health, snap.healthMessage = st.Status, st.Message
+		}
+	}
+
+	if raw, err := plugin.ReadInstanceMetrics(component); err == nil {
+		switch v := raw.(type) {
+		case southbound.AdapterMetrics:
+			snap.count, snap.errors = v.DataPointsCollected, v.ErrorsCount
+			snap.lastData, snap.lastError, snap.responseMS = v.LastDataPointTime, v.LastError, v.AverageResponseTime
+		case northbound.SinkMetrics:
+			snap.count, snap.errors = v.MessagesPublished, v.ErrorsCount
+			snap.lastData, snap.lastError, snap.responseMS = v.LastPublishTime, v.LastError, v.AverageResponseTime
+		}
+	}
+	return snap
+}
+
+func (i instanceSnapshot) status() string {
+	if i.Running {
+		return "running"
+	}
+	return "stopped"
+}
+
+func (i instanceSnapshot) uptimeSeconds(now time.Time) int64 {
+	if i.StartedAt == nil {
+		return 0
+	}
+	return int64(now.Sub(*i.StartedAt).Seconds())
+}
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// GetAdapterStatus 返回所有适配器和连接器实例（包括未启用的）的状态
 func (s *AdapterMonitoringService) GetAdapterStatus() ([]models.AdapterStatus, []models.SinkStatus, models.ConnectionOverview, error) {
-	s.metricsLock.RLock()
-	defer s.metricsLock.RUnlock()
-
-	var adapters []models.AdapterStatus
-	var sinks []models.SinkStatus
-
-	// 构建适配器状态列表
-	for _, metrics := range s.adapterMetrics {
-		status := models.AdapterStatus{
-			Name:             metrics.Name,
-			Type:             metrics.Type,
-			Status:           metrics.Status,
-			Health:           metrics.Health,
-			HealthMessage:    metrics.HealthMessage,
-			StartTime:        &metrics.StartTime,
-			LastDataTime:     &metrics.LastDataTime,
-			ConnectionUptime: int64(time.Since(metrics.StartTime).Seconds()),
-			DataPointsCount:  metrics.DataPointsCount,
-			ErrorsCount:      metrics.ErrorsCount,
-			LastError:        metrics.LastError,
-			ResponseTimeMS:   s.calculateAverageResponseTime(metrics.ResponseTimes),
-			Config:           s.sanitizeConfig(metrics.Config),
-			Tags:             metrics.Tags,
-		}
-		adapters = append(adapters, status)
+	adapters := []models.AdapterStatus{}
+	sinks := []models.SinkStatus{}
+	if s.pluginManager == nil {
+		return adapters, sinks, models.ConnectionOverview{}, fmt.Errorf("插件管理器不可用")
 	}
-
-	// 构建连接器状态列表
-	for _, metrics := range s.sinkMetrics {
-		status := models.SinkStatus{
-			Name:              metrics.Name,
-			Type:              metrics.Type,
-			Status:            metrics.Status,
-			Health:            metrics.Health,
-			HealthMessage:     metrics.HealthMessage,
-			StartTime:         &metrics.StartTime,
-			LastPublishTime:   &metrics.LastPublishTime,
-			ConnectionUptime:  int64(time.Since(metrics.StartTime).Seconds()),
-			MessagesPublished: metrics.MessagesPublished,
-			ErrorsCount:       metrics.ErrorsCount,
-			LastError:         metrics.LastError,
-			ResponseTimeMS:    s.calculateAverageResponseTime(metrics.ResponseTimes),
-			Config:            s.sanitizeConfig(metrics.Config),
-			Tags:              metrics.Tags,
+	now := time.Now()
+	var counted []instanceSnapshot
+	instances := s.pluginManager.InstanceStatuses()
+	sort.Slice(instances, func(i, j int) bool { return instances[i].Name < instances[j].Name })
+	for _, inst := range instances {
+		snap := s.snapshot(inst)
+		if inst.Counted() {
+			counted = append(counted, snap)
 		}
-		sinks = append(sinks, status)
+		if inst.Kind == string(plugin.TypeAdapter) {
+			adapters = append(adapters, models.AdapterStatus{
+				Name: inst.Name, Type: inst.Type, Status: snap.status(),
+				Health: snap.health, HealthMessage: snap.healthMessage,
+				StartTime: inst.StartedAt, LastDataTime: optionalTime(snap.lastData),
+				ConnectionUptime: snap.uptimeSeconds(now), DataPointsCount: snap.count,
+				ErrorsCount: snap.errors, LastError: snap.lastError, ResponseTimeMS: snap.responseMS,
+			})
+		} else {
+			sinks = append(sinks, models.SinkStatus{
+				Name: inst.Name, Type: inst.Type, Status: snap.status(),
+				Health: snap.health, HealthMessage: snap.healthMessage,
+				StartTime: inst.StartedAt, LastPublishTime: optionalTime(snap.lastData),
+				ConnectionUptime: snap.uptimeSeconds(now), MessagesPublished: snap.count,
+				ErrorsCount: snap.errors, LastError: snap.lastError, ResponseTimeMS: snap.responseMS,
+			})
+		}
 	}
+	return adapters, sinks, buildConnectionOverview(counted), nil
+}
 
-	// 构建概览信息
-	overview := s.buildConnectionOverview(adapters, sinks)
+// Diagnose 按实例的实际状态给出诊断结果，实例不存在时返回 false
+func (s *AdapterMonitoringService) Diagnose(name string) (models.AdapterDiagnostics, bool) {
+	d := models.AdapterDiagnostics{AdapterName: name, HealthChecks: []models.HealthCheckResult{}, Recommendations: []string{}}
+	if s.pluginManager == nil {
+		return d, false
+	}
+	for _, inst := range s.pluginManager.InstanceStatuses() {
+		if inst.Name != name || inst.Kind != string(plugin.TypeAdapter) {
+			continue
+		}
+		now := time.Now()
+		snap := s.snapshot(inst)
+		add := func(check, status, msg, advice string) {
+			d.HealthChecks = append(d.HealthChecks, models.HealthCheckResult{CheckName: check, Status: status, Message: msg, Timestamp: now})
+			if status != "pass" && advice != "" {
+				d.Recommendations = append(d.Recommendations, advice)
+			}
+		}
 
-	return adapters, sinks, overview, nil
+		if !inst.External {
+			if cfg, ok := s.pluginManager.InstanceConfig(name); ok {
+				if err := s.pluginManager.ValidateInstanceConfig(name, cfg); err != nil {
+					add("配置校验", "fail", err.Error(), "按错误信息修改该实例的配置")
+				} else {
+					add("配置校验", "pass", "配置通过校验", "")
+				}
+			}
+		}
+		if !inst.Running {
+			status := "warn"
+			if inst.Enabled {
+				status = "fail"
+			}
+			add("运行状态", status, snap.healthMessage, "启动该实例，启动失败时查看网关日志")
+			return d, true
+		}
+		add("运行状态", "pass", "正在运行", "")
+
+		level := map[string]string{"healthy": "pass", "unhealthy": "fail"}[snap.health]
+		if level == "" {
+			level = "warn"
+		}
+		add("健康状态", level, snap.healthMessage, "根据健康检查信息排查连接和设备")
+
+		switch {
+		case snap.lastData.IsZero():
+			add("数据采集", "warn", "启动后还没有记录到数据", "确认设备在线且采集配置正确")
+		case now.Sub(snap.lastData) > noDataThreshold:
+			add("数据采集", "warn", fmt.Sprintf("最近一次数据在 %s 前", now.Sub(snap.lastData).Round(time.Second)), "确认数据源仍在发送数据")
+		default:
+			add("数据采集", "pass", fmt.Sprintf("累计 %d，最近一次在 %s 前", snap.count, now.Sub(snap.lastData).Round(time.Second)), "")
+		}
+
+		if snap.errors > 0 {
+			msg := fmt.Sprintf("累计 %d 个错误", snap.errors)
+			if snap.lastError != "" {
+				msg += "，最后一次: " + snap.lastError
+			}
+			add("错误记录", "warn", msg, "查看网关日志中该实例的错误")
+		} else {
+			add("错误记录", "pass", "没有记录到错误", "")
+		}
+		return d, true
+	}
+	return d, false
 }
 
 // GetDataFlowMetrics 获取数据流指标。首次调用时开始统计（按需订阅），
@@ -393,118 +282,58 @@ func (s *AdapterMonitoringService) GetDataFlowMetrics(timeRange string) ([]model
 	if err != nil || duration <= 0 {
 		duration = time.Hour // 默认1小时
 	}
-	s.flows.ensureSubscribed()
+	if err := s.flows.ensureSubscribed(); err != nil {
+		return nil, err
+	}
 	return s.flows.metrics(duration, time.Now()), nil
 }
 
-// calculateAverageResponseTime 计算平均响应时间
-func (s *AdapterMonitoringService) calculateAverageResponseTime(responseTimes []float64) float64 {
-	if len(responseTimes) == 0 {
-		return 0
-	}
-
-	var sum float64
-	for _, time := range responseTimes {
-		sum += time
-	}
-
-	return sum / float64(len(responseTimes))
-}
-
-// sanitizeConfig 脱敏配置信息
-func (s *AdapterMonitoringService) sanitizeConfig(config map[string]interface{}) map[string]interface{} {
-	sanitized := make(map[string]interface{})
-
-	for key, value := range config {
-		// 隐藏敏感信息
-		lowerKey := fmt.Sprintf("%s", key)
-		if containsSensitiveKey(lowerKey) {
-			sanitized[key] = "***HIDDEN***"
-		} else {
-			sanitized[key] = value
+// buildConnectionOverview 构建连接概览（只统计启用或运行中的实例）
+func buildConnectionOverview(instances []instanceSnapshot) models.ConnectionOverview {
+	var o models.ConnectionOverview
+	var unknown, degraded int
+	for _, i := range instances {
+		if i.Running && i.health == "unknown" {
+			unknown++
 		}
-	}
-
-	return sanitized
-}
-
-// containsSensitiveKey 检查是否是敏感配置键
-func containsSensitiveKey(key string) bool {
-	sensitiveKeys := []string{
-		"password", "passwd", "secret", "token", "key", "auth",
-		"credential", "private", "cert", "certificate",
-	}
-
-	for _, sensitive := range sensitiveKeys {
-		if len(key) >= len(sensitive) {
-			for i := 0; i <= len(key)-len(sensitive); i++ {
-				if key[i:i+len(sensitive)] == sensitive {
-					return true
-				}
+		if i.Running && i.health == "degraded" {
+			degraded++
+		}
+		healthy := i.Running && i.health == "healthy"
+		if i.Kind == string(plugin.TypeAdapter) {
+			o.TotalAdapters++
+			if i.Running {
+				o.RunningAdapters++
+			}
+			if healthy {
+				o.HealthyAdapters++
+			}
+		} else {
+			o.TotalSinks++
+			if i.Running {
+				o.RunningSinks++
+			}
+			if healthy {
+				o.HealthySinks++
 			}
 		}
 	}
-
-	return false
-}
-
-// buildConnectionOverview 构建连接概览
-func (s *AdapterMonitoringService) buildConnectionOverview(adapters []models.AdapterStatus, sinks []models.SinkStatus) models.ConnectionOverview {
-	overview := models.ConnectionOverview{
-		TotalAdapters: len(adapters),
-		TotalSinks:    len(sinks),
+	total, running := o.TotalAdapters+o.TotalSinks, o.RunningAdapters+o.RunningSinks
+	healthy := o.HealthyAdapters + o.HealthySinks
+	switch {
+	case total == 0:
+		o.SystemHealth = "stopped"
+	case healthy == total:
+		o.SystemHealth = "healthy"
+	case unknown == total:
+		o.SystemHealth = "unknown"
+	case healthy > 0 || degraded > 0 || unknown > 0:
+		o.SystemHealth = "degraded"
+	default:
+		o.SystemHealth = "unhealthy"
 	}
-
-	// 统计适配器状态
-	for _, adapter := range adapters {
-		if adapter.Status == "running" {
-			overview.RunningAdapters++
-		}
-		if adapter.Health == "healthy" {
-			overview.HealthyAdapters++
-		}
-	}
-
-	// 统计连接器状态
-	for _, sink := range sinks {
-		if sink.Status == "running" {
-			overview.RunningSinks++
-		}
-		if sink.Health == "healthy" {
-			overview.HealthySinks++
-		}
-	}
-
-	// 计算系统健康状态
-	if overview.RunningAdapters == 0 && overview.RunningSinks == 0 {
-		overview.SystemHealth = "stopped"
-	} else if overview.HealthyAdapters == overview.RunningAdapters && overview.HealthySinks == overview.RunningSinks {
-		overview.SystemHealth = "healthy"
-	} else if overview.HealthyAdapters > 0 || overview.HealthySinks > 0 {
-		overview.SystemHealth = "degraded"
-	} else {
-		overview.SystemHealth = "unhealthy"
-	}
-
-	overview.ActiveConnections = overview.RunningAdapters + overview.RunningSinks
-
-	return overview
-}
-
-// TrackAdapterStart 记录适配器启动时间
-func (s *AdapterMonitoringService) TrackAdapterStart(name string) {
-	s.startTimesLock.Lock()
-	defer s.startTimesLock.Unlock()
-
-	s.adapterStartTimes[name] = time.Now()
-}
-
-// TrackSinkStart 记录连接器启动时间
-func (s *AdapterMonitoringService) TrackSinkStart(name string) {
-	s.startTimesLock.Lock()
-	defer s.startTimesLock.Unlock()
-
-	s.sinkStartTimes[name] = time.Now()
+	o.ActiveConnections = running
+	return o
 }
 
 // Stop 停止监控服务

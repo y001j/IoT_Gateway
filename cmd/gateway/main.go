@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -10,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/y001j/iot-gateway/internal/core"
+	"github.com/y001j/iot-gateway/internal/simulator"
 
 	// 导入所有内置连接器以触发注册
 	_ "github.com/y001j/iot-gateway/internal/northbound/console"
@@ -20,30 +22,45 @@ import (
 	_ "github.com/y001j/iot-gateway/internal/northbound/websocket"
 
 	// 导入所有内置适配器以触发注册
-	_ "github.com/y001j/iot-gateway/internal/southbound/composite_mock"
 	_ "github.com/y001j/iot-gateway/internal/southbound/http"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
 	_ "github.com/y001j/iot-gateway/internal/southbound/mqtt_sub"
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == simulator.ChildFlag {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := simulator.RunChild(ctx, os.Args[2], os.Args[3], os.Stdin, os.Stdout)
+		stop()
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	cfgFile := flag.String("config", "config.yaml", "Path to config file")
+	version := flag.Bool("version", false, "Print the deployed gateway version")
 	flag.Parse()
+	if *version {
+		fmt.Println(core.BuildVersion)
+		return
+	}
 
 	rt, err := core.NewRuntime(*cfgFile)
 	if err != nil {
 		log.Fatal().Err(err).Msg("init runtime")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 	if err := rt.Start(ctx); err != nil {
+		rt.Stop(context.Background())
 		log.Fatal().Err(err).Msg("start runtime")
 	}
-
-	// graceful shutdown
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	cancel()
-	rt.Stop(ctx)
+	if err := core.NotifySupervisor(ctx, rt.PluginMgr.PipelineAlive); err != nil {
+		rt.Stop(context.Background())
+		log.Fatal().Err(err).Msg("start supervisor notification")
+	}
+	<-ctx.Done()
+	rt.Stop(context.Background())
 }

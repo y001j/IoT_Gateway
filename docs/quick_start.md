@@ -1,430 +1,139 @@
-# 规则引擎快速入门指南
+# 快速入门
 
-## 前置条件
+从源码启动网关、打开管理界面、写第一条规则，大约 10 分钟。
 
-在开始使用规则引擎之前，请确保：
+## 1. 环境
 
-1. **Go环境**: Go 1.24 或更高版本
-2. **NATS服务器**: 运行中的NATS服务器
-3. **IoT Gateway核心模块**: Core Runtime、Plugin Manager、Southbound Adapters、Northbound Sinks
+- Go 1.24+
+- Node.js 18+（管理界面）
+- 不需要单独安装 NATS：网关默认启动内嵌的 NATS（含 JetStream）
 
-## 安装和配置
-
-### 1. 克隆项目
+## 2. 启动网关
 
 ```bash
 git clone https://github.com/y001j/IoT_Gateway.git
 cd IoT_Gateway
+go run ./cmd/gateway -config config.yaml
+# 或者先编译：go build -o bin/gateway ./cmd/gateway && ./bin/gateway -config config.yaml
 ```
 
-### 2. 安装依赖
+网关启动后即可访问管理界面。采集数据需配置实际设备，或接入独立的 [多协议模拟器](#用多协议模拟器接入南向数据)。端口：
+
+| 端口 | 用途 |
+|---|---|
+| 4222 | 内嵌 NATS（被占用时改用 14222） |
+| 8080 | `/health`、`/metrics`、`/info`、`/storage` |
+| 8081 | Web API（`/api/v1/...`）和 WebSocket |
+
+检查是否正常：
 
 ```bash
-go mod download
+curl http://localhost:8080/health
 ```
 
-### 3. 启动NATS服务器
+## 3. 打开管理界面
+
+网关进程只提供 API，管理界面是 `web/frontend` 下的单页应用。开发时用 Vite 启动，它会把 `/api` 代理到 8081：
 
 ```bash
-# 使用Docker
-docker run -p 4222:4222 -p 8222:8222 nats:latest
-
-# 或者本地安装
-nats-server
+cd web/frontend
+npm install
+npm run dev          # 打开 http://localhost:3000
 ```
 
-### 4. 配置规则引擎
+部署时执行 `npm run build`，把 `web/frontend/dist` 交给 Nginx 等 Web 服务器托管，并把 `/api/`（包括 WebSocket `/api/v1/ws/`）反向代理到网关的 8081 端口，见 [README 的部署说明](../README.md#部署管理界面)。
 
-创建配置文件 `config/rules.yaml`:
+**登录**：首次启动时网关创建管理员账号 `admin`，密码取环境变量 `IOT_GATEWAY_ADMIN_PASSWORD`；没有设置时随机生成，写入 `data/initial_admin_password`（启动日志会提示）。登录后请修改密码并删除该文件。
 
-```yaml
-rule_engine:
-  # 规则文件目录
-  rules_dir: "./rules"
-  
-  # 文件监控
-  watch_files: true
-  watch_interval: "1s"
-  
-  # 性能参数
-  max_concurrent_rules: 100
-  action_timeout: "30s"
-  evaluation_timeout: "5s"
-  
-  # NATS配置
-  nats:
-    servers: ["nats://localhost:4222"]
-    input_subject: "iot.processed.*"
-    output_subject: "iot.rules.*"
-    queue_group: "rule_engine"
-```
+## 4. 看到数据
 
-## 创建第一个规则
+- **仪表盘 / 连接监控**：各适配器的数据流量。
+- **插件管理**：`config.yaml` 中配置的适配器和连接器实例，可以启停、修改配置。
+- **历史数据**：需要在 `config.yaml` 中开启 `storage.enabled`，见 [本地暂存](design_local_storage.md)。
 
-### 1. 创建规则目录
+也可以直接订阅 NATS（安装 [nats CLI](https://github.com/nats-io/natscli)）：
 
 ```bash
-mkdir -p rules
+nats sub "iot.data.>"          # 所有采集数据：iot.data.<设备>.<键>
 ```
 
-### 2. 创建温度监控规则
+## 5. 第一条规则
 
-创建文件 `rules/temperature_monitor.json`:
+在 `rules/` 下新建 `my_first_rule.json`（保存后自动加载，不用重启）：
 
 ```json
-[
-  {
-    "id": "temperature_alert",
-    "name": "温度报警",
-    "description": "当温度超过30度时发送报警",
-    "enabled": true,
-    "priority": 1,
-    "conditions": {
-      "type": "simple",
-      "field": "key",
-      "operator": "eq",
-      "value": "temperature"
-    },
-    "actions": [
-      {
-        "type": "alert",
-        "config": {
-          "level": "warning",
-          "message": "设备 {{.DeviceID}} 温度过高: {{.Value}}°C",
-          "channels": [
-            {
-              "type": "console",
-              "enabled": true
-            }
-          ]
-        }
-      }
+{
+  "id": "my_first_rule",
+  "name": "温度过高",
+  "enabled": true,
+  "conditions": {
+    "and": [
+      {"field": "key", "operator": "eq", "value": "temperature"},
+      {"field": "value", "operator": "gt", "value": 30}
     ]
-  }
-]
-```
-
-### 3. 创建主程序
-
-创建文件 `cmd/rule_engine/main.go`:
-
-```go
-package main
-
-import (
-    "context"
-    "log"
-    "os"
-    "os/signal"
-    "syscall"
-    
-    "github.com/y001j/IoT_Gateway/internal/rules"
-    "github.com/nats-io/nats.go"
-)
-
-func main() {
-    // 连接NATS
-    nc, err := nats.Connect("nats://localhost:4222")
-    if err != nil {
-        log.Fatal("连接NATS失败:", err)
-    }
-    defer nc.Close()
-    
-    // 创建规则管理器
-    manager := rules.NewManager("rules/")
-    
-    // 加载规则
-    if err := manager.LoadRules(); err != nil {
-        log.Fatal("加载规则失败:", err)
-    }
-    
-    log.Printf("已加载 %d 个规则", len(manager.ListRules()))
-    
-    // 启动规则引擎
-    ctx, cancel := context.WithCancel(context.Background())
-    defer cancel()
-    
-    if err := manager.Start(ctx); err != nil {
-        log.Fatal("启动规则引擎失败:", err)
-    }
-    
-    log.Println("规则引擎启动成功，等待数据...")
-    
-    // 等待退出信号
-    sigChan := make(chan os.Signal, 1)
-    signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-    <-sigChan
-    
-    log.Println("正在关闭规则引擎...")
-    cancel()
+  },
+  "actions": [
+    {"type": "alert", "config": {"level": "warning", "message": "{{.DeviceID}} 温度 {{.Value}}", "throttle": "1m"}}
+  ]
 }
 ```
 
-### 4. 运行规则引擎
+规则命中后，告警出现在 Web 界面的"告警管理"页面。也可以手工发一个数据点来触发：
 
 ```bash
-go run cmd/rule_engine/main.go
+nats sub "iot.alerts.>" &
+nats pub iot.data.sensor_1.temperature '{"device_id":"sensor_1","key":"temperature","value":35.5,"type":"float"}'
 ```
 
-## 测试规则
+接下来可以试试：
 
-### 1. 发送测试数据
+- 把多个动作串起来：先过滤、再换算、再聚合，见 [规则示例](rule_examples.md)。
+- 在 Web 界面的"规则管理"页面用表单创建规则。
+- 规则的完整说明见 [规则引擎](rule_engine.md)。
 
-使用NATS CLI工具发送测试数据：
+## 6. 接入真实设备
+
+在 `config.yaml` 的 `southbound.adapters` 中添加适配器实例（或在 Web 插件页面修改已有实例的配置）：
+
+| 类型 | 用途 | 说明 |
+|---|---|---|
+| `modbus` | Modbus TCP/RTU | [Modbus 适配器](modbus_adapter.md)；没有设备时可以使用下方的多协议模拟器，默认配置已有 `modbus_demo` 实例 |
+| `mqtt_sub` | 订阅外部 MQTT broker | |
+| `http` | 轮询 HTTP 接口 | |
+
+设备也可以直接通过内嵌 MQTT 上报（`gateway.mqtt.enabled`），见 [NATS 消息总线](nats_architecture.md#4-内嵌-mqtt)。
+
+### 用多协议模拟器接入南向数据
+
+用管理员账号打开「设备管理 → 设备模拟器」，选择 Modbus TCP、MQTT 或 HTTP 后点击「启动模拟器」。勾选「同时启动采集」可启用对应的示例适配器。也可以先启动模拟器，再点击该行的「启动采集」。设备列表会标记使用本机模拟端点的示例设备，采集后可在详情中查看最新值。
+
+页面启动的模拟器只监听网关本机，互相独立。停止时会同时停止由该模拟器启动、且未独立重启过的采集实例。已由其他方式启动的进程和采集实例仍由原来的入口管理。地址被占用时，页面会提示端口冲突。
+
+| 协议 | 默认地址 | 模拟内容 | 网关适配器 |
+|---|---|---|---|
+| MQTT | `tcp://127.0.0.1:1884` | 温度、湿度和运行状态，主题前缀 `sim/mqtt_sensor_01/`，每秒发布一次 | `mqtt_sub` |
+| HTTP | `http://127.0.0.1:18090/telemetry` | `GET` 返回温度、湿度、运行状态和时间戳 JSON | `http` |
+| Modbus TCP | `127.0.0.1:1503` | 从站 1 冷水机组，从站 2 电表。可写温度设定值和水泵线圈 | `modbus` |
+
+仓库默认配置已预置 `sim_mqtt`、`sim_http` 和 `modbus_demo`，三个采集实例均默认停用。自定义配置可从 [南向模拟器配置](../configs/examples/southbound-sim.yaml) 按名称合并实例，保留 `enabled: false` 以便从页面启动。需要换端口时，在网关配置中设置 `gateway.simulator_ports.mqtt`、`gateway.simulator_ports.http` 或 `gateway.simulator_ports.modbus`，同步更新对应采集实例的连接地址，然后重启网关。未设置端口时使用表中的默认值。
+
+也可保留命令行联调方式，独立启动三种协议：
 
 ```bash
-# 安装NATS CLI
-go install github.com/nats-io/natscli/nats@latest
-
-# 发送温度数据（触发报警）
-nats pub iot.processed.test '{
-  "device_id": "sensor_001",
-  "key": "temperature",
-  "value": 35.5,
-  "type": "float",
-  "timestamp": "2024-01-01T12:00:00Z",
-  "tags": {}
-}'
-
-# 发送正常温度数据（不触发报警）
-nats pub iot.processed.test '{
-  "device_id": "sensor_001",
-  "key": "temperature",
-  "value": 25.0,
-  "type": "float",
-  "timestamp": "2024-01-01T12:00:00Z",
-  "tags": {}
-}'
+go run ./cmd/tools/southbound-sim
 ```
 
-### 2. 查看输出
+使用命令行模拟器时，在「插件管理」中启动所需的采集实例。命令行参数 `-mqtt-addr`、`-http-addr`、`-modbus-addr` 设置监听地址，传空字符串可关闭对应协议。修改端口后同步更新采集实例的连接地址。`-interval` 设置 MQTT 发布周期，HTTP 和 Modbus 的采样周期由网关配置。旧的独立 Modbus 模拟器默认使用 `1502`。
 
-在规则引擎控制台中，您应该看到类似输出：
+采集后可在「连接监控 → 适配器监控」查看对应实例，或订阅 `iot.data.mqtt_sensor_01.temperature`、`iot.data.http_sensor_01.temperature`、`iot.data.chiller_1.supply_temp` 和 `iot.data.meter_1.voltage` 检查数据。
 
-```
-2024/01/01 12:00:00 规则引擎启动成功，等待数据...
-2024/01/01 12:00:01 ALERT [WARNING] 设备 sensor_001 温度过高: 35.5°C
-```
+## 7. 输出数据
 
-## 添加更多规则
+在 `northbound.sinks` 中添加连接器：`influxdb`、`redis`、`mqtt`、`jetstream`、`websocket`、`console`。默认只接收原始采集数据；要接收规则结果或告警，在连接器上配置 `subscriptions`，见 [NATS 消息总线](nats_architecture.md#3-连接器订阅)。需要断网续传时开启 `storage.enabled` 并在连接器上设置 `buffer.enabled`。
 
-### 1. 数据转发规则
+## 8. 常见问题
 
-创建文件 `rules/data_forward.json`:
-
-```json
-[
-  {
-    "id": "data_forward",
-    "name": "数据转发",
-    "description": "将所有传感器数据转发到文件",
-    "enabled": true,
-    "priority": 10,
-    "conditions": {
-      "type": "simple",
-      "field": "device_id",
-      "operator": "startswith",
-      "value": "sensor_"
-    },
-    "actions": [
-      {
-        "type": "forward",
-        "config": {
-          "targets": [
-            {
-              "name": "data_log",
-              "type": "file",
-              "enabled": true,
-              "config": {
-                "path": "./logs/sensor_data.json",
-                "format": "json",
-                "append": true
-              }
-            }
-          ]
-        }
-      }
-    ]
-  }
-]
-```
-
-### 2. 数据转换规则
-
-创建文件 `rules/data_transform.json`:
-
-```json
-[
-  {
-    "id": "celsius_to_fahrenheit",
-    "name": "摄氏度转华氏度",
-    "description": "将温度从摄氏度转换为华氏度",
-    "enabled": true,
-    "priority": 5,
-    "conditions": {
-      "type": "and",
-      "conditions": [
-        {
-          "type": "simple",
-          "field": "key",
-          "operator": "eq",
-          "value": "temperature"
-        },
-        {
-          "type": "simple",
-          "field": "tags.unit",
-          "operator": "eq",
-          "value": "celsius"
-        }
-      ]
-    },
-    "actions": [
-      {
-        "type": "transform",
-        "config": {
-          "field": "value",
-          "transforms": [
-            {
-              "type": "scale",
-              "factor": 1.8
-            },
-            {
-              "type": "offset",
-              "value": 32
-            }
-          ],
-          "output_field": "temperature_f"
-        }
-      }
-    ]
-  }
-]
-```
-
-### 3. 重新加载规则
-
-规则引擎支持热更新，保存新规则文件后会自动加载：
-
-```bash
-# 查看日志确认规则已加载
-tail -f logs/rule_engine.log
-```
-
-## 监控和调试
-
-### 1. 启用详细日志
-
-修改配置文件启用调试日志：
-
-```yaml
-rule_engine:
-  log_level: "debug"
-  log_rule_execution: true
-```
-
-### 2. 监控规则执行
-
-```bash
-# 监控所有规则输出
-nats sub "iot.rules.>"
-
-# 监控特定设备的规则输出
-nats sub "iot.rules.sensor_001"
-
-# 监控错误
-nats sub "iot.errors"
-```
-
-### 3. 检查规则状态
-
-创建简单的状态检查工具：
-
-```go
-package main
-
-import (
-    "fmt"
-    "log"
-    
-    "github.com/y001j/IoT_Gateway/internal/rules"
-)
-
-func main() {
-    manager := rules.NewManager("rules/")
-    if err := manager.LoadRules(); err != nil {
-        log.Fatal(err)
-    }
-    
-    rulesList := manager.ListRules()
-    fmt.Printf("规则总数: %d\n", len(rulesList))
-    
-    for _, rule := range rulesList {
-        status := "禁用"
-        if rule.Enabled {
-            status = "启用"
-        }
-        fmt.Printf("- %s (%s): %s\n", rule.Name, rule.ID, status)
-    }
-}
-```
-
-## 常见问题
-
-### 1. 规则不生效
-
-**检查项目**:
-- 规则是否启用 (`enabled: true`)
-- 条件是否正确匹配数据
-- 数据格式是否符合预期
-- NATS连接是否正常
-
-**调试方法**:
-```bash
-# 检查NATS连接
-nats server check
-
-# 查看规则引擎日志
-tail -f logs/rule_engine.log
-
-# 发送测试数据
-nats pub iot.processed.test '{"device_id":"test","key":"debug","value":1}'
-```
-
-### 2. 性能问题
-
-**优化建议**:
-- 简化条件逻辑
-- 使用异步动作
-- 调整缓存大小
-- 增加系统资源
-
-### 3. 文件权限问题
-
-```bash
-# 确保目录权限
-mkdir -p logs rules
-chmod 755 logs rules
-
-# 确保规则引擎有写入权限
-touch logs/sensor_data.json
-chmod 644 logs/sensor_data.json
-```
-
-## 下一步
-
-现在您已经成功运行了规则引擎，可以：
-
-1. **学习更多动作类型**: 查看 [规则引擎文档](rule_engine.md)
-2. **查看完整示例**: 参考 `examples/rules/complete_examples.json`
-3. **集成到现有系统**: 将规则引擎集成到您的IoT Gateway中
-4. **自定义动作处理器**: 开发自定义的动作处理器
-5. **性能调优**: 根据实际负载调整配置参数
-
-## 支持
-
-如果遇到问题：
-
-1. 查看 [故障排除指南](rule_engine.md#故障排除)
-2. 搜索现有的 [Issues](https://github.com/y001j/IoT_Gateway/issues)
-3. 创建新的 Issue 描述问题
-4. 联系维护团队获取支持 
+- **4222 端口被占用**：本机已有 NATS 时网关会直接连接它（同一台机器上运行多个网关会共用这个 NATS）；端口被其他程序占用时改用 14222。
+- **前端提示连接失败**：确认网关在运行、8081 端口可访问；`npm run dev` 的代理目标可用环境变量 `VITE_WEB_API_URL` 修改。
+- **改了 `config.yaml` 不生效**：配置文件修改后需要重启网关；适配器/连接器的配置可以在 Web 插件页面修改，会自动重启对应实例。
+- **规则不生效**：看启动日志里有没有"规则验证失败，已跳过"；确认条件中先用 `key` 选数据点（每个数据点只有一个 key）。

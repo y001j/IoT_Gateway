@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,9 +21,8 @@ import (
 	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
 	"github.com/y001j/iot-gateway/internal/testutil"
+	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
 	"github.com/y001j/iot-gateway/internal/web/models"
-
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 // ---------- 用户存储：内存实现和 SQLite 实现行为一致 ----------
@@ -160,6 +160,7 @@ func TestAlertIntegrationFlow(t *testing.T) {
 	_, nc := testutil.StartNATS(t)
 	alerts := NewAlertServiceWithNATS(nc)
 	notif := NewNotificationService(alerts)
+	alerts.SetNotifier(notif) // 与 NewServices 的组装方式一致
 
 	var hookCalls atomic.Int32
 	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +213,7 @@ func TestAlertIntegrationFlow(t *testing.T) {
 		t.Fatalf("告警内容错误: %+v", a)
 	}
 	testutil.WaitFor(t, 3*time.Second, func() bool { return hookCalls.Load() == 1 }, "应通过 webhook 渠道发送通知")
-	if st := integ.GetStats(); st["throttle_entries"] != 1 || st["nats_subscriptions"] != 1 {
+	if st := integ.GetStats(); st["throttle_entries"] != 1 || st["nats_subscriptions"] != 2 {
 		t.Fatalf("集成服务状态错误: %v", st)
 	}
 
@@ -224,7 +225,13 @@ func TestAlertIntegrationFlow(t *testing.T) {
 	testutil.WaitFor(t, 2*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return strings.Join(frontend, ",") == "alert_created,alert_resolved"
+		var seq []string
+		for _, ev := range frontend {
+			if ev != "alert_updated" { // 记录通知投递结果时会推送 alert_updated
+				seq = append(seq, ev)
+			}
+		}
+		return strings.Join(seq, ",") == "alert_created,alert_resolved"
 	}, "前端应收到告警创建和解除事件")
 	if st := integ.GetStats(); st["active_alerts"] != 0 || st["auto_resolve_timers"] != 0 {
 		t.Fatalf("自动解除后应清理状态: %v", st)
@@ -244,9 +251,7 @@ func TestAlertIntegrationFlow(t *testing.T) {
 	if st := integ.GetStats(); st["throttle_entries"] != 1 {
 		t.Fatalf("过期的节流记录应被清理: %v", st)
 	}
-	// 没有通知服务或渠道时跳过；自动解除不存在的告警返回错误
-	(&AlertIntegrationService{}).sendNotifications(&a, []string{"x"})
-	integ.sendNotifications(&a, nil)
+	// 自动解除不存在的告警返回错误
 	if err := integ.autoResolveAlert("nope"); err == nil {
 		t.Fatal("解除不存在的告警应报错")
 	}
@@ -314,7 +319,7 @@ func TestSystemAlertService(t *testing.T) {
 	if err := s.Start(); err == nil {
 		t.Fatal("重复启动应报错")
 	}
-	// 只统计指标告警（告警服务启动时会有一条"系统启动完成"提示告警）
+	// 只统计指标告警
 	metricAlerts := func() []models.Alert {
 		list, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 50, Source: "system"})
 		var out []models.Alert
@@ -382,9 +387,9 @@ func newPluginManagerWithMock(t *testing.T, nc *nats.Conn) *plugin.Manager {
 	t.Helper()
 	v := viper.New()
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "mock1", "type": "mock",
-		"config": map[string]interface{}{"name": "mock1", "type": "mock", "interval": "1s",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "dev1", "key": "temp", "min_value": 1.0, "max_value": 2.0}},
+		"name": "mock1", "type": "test_source",
+		"config": map[string]interface{}{"name": "mock1", "type": "test_source", "interval": "1s",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "dev1", "key": "temp", "value": 1.5}},
 			"password":    "secret"},
 	}})
 	mgr := plugin.NewManager(t.TempDir(), nc, v)
@@ -399,8 +404,6 @@ func TestAdapterMonitoringService(t *testing.T) {
 	mgr := newPluginManagerWithMock(t, nc)
 	s := NewAdapterMonitoringService(mgr, nc)
 	defer s.Stop()
-	s.TrackAdapterStart("mock")
-	s.TrackSinkStart("sink1")
 
 	// 按需订阅：查询数据流之前不订阅（以前常驻订阅 iot.data.> 并逐条解析）
 	if s.flows.active() {
@@ -439,6 +442,18 @@ func TestAdapterMonitoringService(t *testing.T) {
 		t.Fatal("每条消息都应计数")
 	}
 
+	// 回归：停止后重新订阅时清掉旧计数，否则速率按新的开始时间计算会成倍偏高
+	s.flows.stop()
+	if err := s.flows.ensureSubscribed(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.flows.metrics(time.Hour, time.Now())); n != 0 {
+		t.Fatalf("重新订阅后应从零开始统计，仍有 %d 个序列", n)
+	}
+	nc.Publish("iot.data.dev1.temp", []byte("{}"))
+	nc.Flush()
+	testutil.WaitFor(t, 3*time.Second, func() bool { return len(s.flows.metrics(time.Hour, time.Now())) == 1 }, "应重新统计")
+
 	// 空闲后退订；长时间无数据的序列被清理
 	s.flows.mu.Lock()
 	s.flows.lastQuery = time.Now().Add(-time.Hour)
@@ -454,9 +469,6 @@ func TestAdapterMonitoringService(t *testing.T) {
 		t.Fatalf("长时间无数据的序列应被清理: %+v", flow)
 	}
 
-	if cfg := s.sanitizeConfig(map[string]interface{}{"password": "x", "api_token": "y", "host": "h"}); cfg["password"] == "x" || cfg["api_token"] == "y" || cfg["host"] != "h" {
-		t.Fatalf("敏感配置未脱敏: %v", cfg)
-	}
 	if err := s.RestartAdapter("nope"); err == nil {
 		t.Fatal("重启不存在的适配器应报错")
 	}
@@ -468,7 +480,9 @@ func TestAdapterMonitoringService(t *testing.T) {
 // TestDataFlowTrackerRates 速率按计数快照计算，不受记录条数上限影响
 func TestDataFlowTrackerRates(t *testing.T) {
 	tr := newDataFlowTracker(nil)
-	tr.ensureSubscribed() // 没有 NATS 连接时无副作用
+	if err := tr.ensureSubscribed(); err == nil {
+		t.Fatal("没有 NATS 连接时应返回错误")
+	}
 	now := time.Now()
 	tr.subscribed = now.Add(-60 * time.Second)
 	msg := &nats.Msg{Subject: "iot.data.d.k", Data: []byte(`{"device_id":"d","key":"k","value":1}`)}
@@ -491,12 +505,19 @@ func TestDataFlowTrackerRates(t *testing.T) {
 	}
 	// 快照数量有上限
 	tr.maxSnaps = 3
-	for i := 0; i < 10; i++ {
-		tr.snapshot(now)
+	for _, age := range []time.Duration{6 * time.Second, 5 * time.Second, 4 * time.Second} {
+		tr.snapshot(now.Add(-age))
 	}
 	v, _ := tr.flows.Load("iot.data.d.k")
 	if n := len(v.(*flowCounter).snaps); n != 3 {
 		t.Fatalf("快照应保留最近 3 个, got %d", n)
+	}
+	for i := 0; i < 6; i++ {
+		tr.handle(msg)
+	}
+	m = tr.metrics(time.Hour, now)
+	if len(m) != 1 || !approxEq(m[0].DataPointsPerSec, 1) {
+		t.Fatalf("快照截断后应从最早保留的快照计算: %+v", m)
 	}
 	tr.stop()
 }
@@ -511,17 +532,17 @@ func TestPluginServiceWithAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := svc.GetPluginConfig("mock")
+	cfg, err := svc.GetPluginConfig("mock1")
 	if err != nil || cfg == nil {
 		t.Fatalf("获取插件配置失败: %v", err)
 	}
 	if _, err := svc.GetPluginConfig("nope"); err == nil {
 		t.Fatal("不存在的插件应报错")
 	}
-	if res, err := svc.ValidatePluginConfig("mock", map[string]interface{}{"interval": "1s"}); err != nil || res == nil {
+	if res, err := svc.ValidatePluginConfig("mock1", map[string]interface{}{"interval": "1s"}); err != nil || res == nil {
 		t.Fatalf("校验插件配置失败: %v", err)
 	}
-	stats, err := svc.GetPluginStats("mock")
+	stats, err := svc.GetPluginStats("mock1")
 	if err != nil || stats == nil {
 		t.Fatalf("获取插件统计失败: %v", err)
 	}
@@ -530,33 +551,34 @@ func TestPluginServiceWithAdapter(t *testing.T) {
 	}
 
 	// 日志：没有日志文件时返回空列表，不再编造示例日志
-	dir := t.TempDir()
-	wd, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(wd)
-	logs, total, err := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10})
+	t.Chdir(t.TempDir())
+	logs, total, err := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10})
 	if err != nil || total != 0 || len(logs) != 0 {
 		t.Fatalf("没有日志文件时应返回空列表: %v %d %+v", err, total, logs)
 	}
-	os.MkdirAll("logs", 0o755)
+	if err := os.Mkdir("logs", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	lines := []string{
 		`{"level":"info","time":"2026-11-24T10:00:00+08:00","message":"mock1 启动","plugin":"mock1"}`,
 		`{"level":"error","time":"2026-11-24T10:01:00+08:00","message":"mock1 连接失败"}`,
 		`2026-11-24 10:02:00 [WARN] mock1 plain text line`,
 		``,
 	}
-	os.WriteFile("logs/mock.log", []byte(strings.Join(lines, "\n")), 0o644)
-	logs, total, err = svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10})
+	if err := os.WriteFile("logs/mock1.log", []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs, total, err = svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10})
 	if err != nil || total == 0 {
 		t.Fatalf("应读取日志文件: %v %d", err, total)
 	}
-	errorsOnly, _, _ := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10, Level: "error"})
+	errorsOnly, _, _ := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10, Level: "error"})
 	for _, l := range errorsOnly {
 		if l.Level != "error" {
 			t.Fatalf("按级别过滤失败: %+v", l)
 		}
 	}
-	if page, total2, _ := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 100, PageSize: 10}); len(page) != 0 || total2 != total {
+	if page, total2, _ := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 100, PageSize: 10}); len(page) != 0 || total2 != total {
 		t.Fatal("越界分页应返回空")
 	}
 
@@ -741,4 +763,127 @@ func TestServicesLifecycleAndHelpers(t *testing.T) {
 	if r := NewPagedResponse([]int{1}, 10, 2, 5); r.Total != 10 || r.Page != 2 || r.Size != 5 || !r.Success {
 		t.Fatal("分页响应错误")
 	}
+}
+
+// 规则没有配置节流时，同一规则/设备/数据点的重复告警合并为一条，只通知一次
+func TestAlertIntegrationMergesRepeatedRuleAlerts(t *testing.T) {
+	_, nc := testutil.StartNATS(t)
+	alerts := NewAlertServiceWithNATS(nc)
+	notif := NewNotificationService(alerts)
+	alerts.SetNotifier(notif) // 与 NewServices 的组装方式一致
+
+	var hookCalls atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hookCalls.Add(1)
+		w.WriteHeader(200)
+	}))
+	defer hook.Close()
+	ch, err := alerts.CreateNotificationChannel(&models.NotificationChannelCreateRequest{Name: "hook", Type: "webhook", Enabled: true, Config: map[string]interface{}{"url": hook.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	integ := NewAlertIntegrationService(alerts, notif, nc, nil)
+	if err := integ.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer integ.Stop()
+
+	publish := func(device string, value int) {
+		data, _ := json.Marshal(map[string]interface{}{
+			"id": fmt.Sprintf("a-%s-%d", device, value), "rule_id": "humidity", "rule_name": "湿度", "level": "info",
+			"message": fmt.Sprintf("湿度 %d", value), "device_id": device, "key": "humidity", "value": value,
+			"timestamp": time.Now(), "notification_channels": []string{ch.ID},
+		})
+		nc.Publish("iot.alerts.triggered", data)
+	}
+	for i := 1; i <= 5; i++ {
+		publish("d1", i)
+	}
+	publish("d2", 1)
+	nc.Flush()
+
+	list := func() []models.Alert {
+		l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 50, Source: "rule-engine"})
+		return l
+	}
+	testutil.WaitFor(t, 3*time.Second, func() bool {
+		for _, a := range list() {
+			if a.Data["device_id"] == "d1" && a.Occurrences == 5 {
+				return true
+			}
+		}
+		return false
+	}, "d1 的 5 次触发应合并为一条告警")
+	if l := list(); len(l) != 2 {
+		t.Fatalf("应只有 d1、d2 两条告警, got %d", len(l))
+	}
+	for _, a := range list() {
+		if a.Data["device_id"] == "d1" && a.Description != "湿度 5" {
+			t.Fatalf("合并后的告警应显示最新内容: %+v", a)
+		}
+	}
+	testutil.WaitFor(t, 3*time.Second, func() bool { return hookCalls.Load() == 2 }, "每条告警只通知一次")
+	time.Sleep(200 * time.Millisecond)
+	if n := hookCalls.Load(); n != 2 {
+		t.Fatalf("重复触发不应再次通知, got %d", n)
+	}
+}
+
+// 规则引擎的恢复事件（resolve_on_recover）自动解决对应的告警；之后再次告警会新建
+func TestAlertIntegrationResolvesOnRecoveryEvent(t *testing.T) {
+	_, nc := testutil.StartNATS(t)
+	alerts := NewAlertServiceWithNATS(nc)
+	integ := NewAlertIntegrationService(alerts, nil, nc, nil)
+	if err := integ.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer integ.Stop()
+
+	send := func(subject string, ev map[string]interface{}) {
+		data, _ := json.Marshal(ev)
+		nc.Publish(subject, data)
+		nc.Flush()
+	}
+	base := map[string]interface{}{"id": "a1", "rule_id": "hot", "rule_name": "高温", "level": "critical",
+		"message": "温度 50", "device_id": "d1", "key": "temp", "timestamp": time.Now()}
+	send("iot.alerts.triggered", base)
+	var id string
+	testutil.WaitFor(t, 3*time.Second, func() bool {
+		l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 10, Status: "active"})
+		if len(l) == 1 {
+			id = l[0].ID
+		}
+		return len(l) == 1
+	}, "应创建告警")
+
+	// 其他设备的恢复事件不影响
+	send(rules.AlertResolvedSubject, map[string]interface{}{"id": "x", "rule_id": "hot", "device_id": "d2", "key": "temp", "status": "resolved"})
+	resolved := map[string]interface{}{"id": "a1", "rule_id": "hot", "device_id": "d1", "key": "temp", "status": "resolved", "message": "已恢复"}
+	send(rules.AlertResolvedSubject, resolved)
+	testutil.WaitFor(t, 3*time.Second, func() bool {
+		a, err := alerts.GetAlert(id)
+		return err == nil && a.Status == "resolved" && a.ResolvedBy == "system"
+	}, "恢复事件应自动解决告警")
+
+	// 再次告警新建一条
+	base["id"] = "a2"
+	send("iot.alerts.triggered", base)
+	testutil.WaitFor(t, 3*time.Second, func() bool {
+		l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 10, Status: "active"})
+		return len(l) == 1 && l[0].ID != id
+	}, "恢复后再次告警应新建")
+	// 迟到/重复的上一次恢复事件（ID 为 a1）不应解决新告警，无效消息被忽略
+	send(rules.AlertResolvedSubject, resolved)
+	nc.Publish(rules.AlertResolvedSubject, []byte("not json"))
+	nc.Flush()
+	time.Sleep(100 * time.Millisecond)
+	if l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 10, Status: "active"}); len(l) != 1 {
+		t.Fatal("上一次告警的恢复事件不应解决新告警")
+	}
+	resolved["id"] = "a2"
+	send(rules.AlertResolvedSubject, resolved)
+	testutil.WaitFor(t, 3*time.Second, func() bool {
+		l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 10, Status: "active"})
+		return len(l) == 0
+	}, "对应 ID 的恢复事件应解决新告警")
 }

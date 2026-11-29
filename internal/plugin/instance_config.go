@@ -2,10 +2,12 @@ package plugin
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -100,6 +102,72 @@ func invalidConfig(format string, args ...interface{}) error {
 // ErrInstanceNotConfigured 实例不在配置文件中（例如插件目录里的外部插件），无法在页面上修改
 var ErrInstanceNotConfigured = errors.New("只能修改 config.yaml 中定义的适配器和连接器")
 
+// ErrInstanceExists 表示实例名已被现有实例或外部插件占用。
+var ErrInstanceExists = errors.New("插件实例名称已存在")
+
+var instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// CreateInstanceConfig 保存一个默认停用的内置实例，供插件列表和启停接口立即使用。
+func (m *Manager) CreateInstanceConfig(kind PluginType, name, typ string, cfg map[string]interface{}) error {
+	if !instanceNamePattern.MatchString(name) || name == "rules" {
+		return invalidConfig("实例名称须由 1–64 个字母、数字、下划线或短横线组成，以字母或数字开头，且不能使用 rules")
+	}
+	var key string
+	switch kind {
+	case TypeAdapter:
+		key = "southbound.adapters"
+	case TypeSink:
+		if typ == northbound.LegacyNATSSubscriberType {
+			return invalidConfig("请选择输出连接器，并直接配置 subscriptions")
+		}
+		key = "northbound.sinks"
+	default:
+		return invalidConfig("未知的插件类别 %q", kind)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	_, configuredAdapter := m.findPluginConfigMap(name, string(TypeAdapter))
+	_, configuredSink := m.findPluginConfigMap(name, string(TypeSink))
+	_, runningAdapter := m.adapters[name]
+	_, runningSink := m.sinks[name]
+	_, external := m.loader.Get(name)
+	if configuredAdapter || configuredSink || runningAdapter || runningSink || external {
+		return ErrInstanceExists
+	}
+	if cfg == nil {
+		return invalidConfig("配置必须是一个 JSON 对象")
+	}
+	merged := copyConfigValue(cfg).(map[string]interface{})
+	merged["name"], merged["type"], merged["enabled"] = name, typ, false
+	if raw, ok := merged["config"]; ok {
+		settings, ok := raw.(map[string]interface{})
+		if !ok {
+			return invalidConfig("config 必须是一个 JSON 对象")
+		}
+		settings["name"], settings["type"] = name, typ
+	}
+	restoreMaskedSecrets(merged, nil)
+	if err := validateBuiltinInstance(kind, name, typ, merged); err != nil {
+		return err
+	}
+	path := m.v.ConfigFileUsed()
+	if path == "" {
+		return errors.New("网关没有使用配置文件，无法保存")
+	}
+	if err := saveInstanceToFile(path, key, name, merged, true); err != nil {
+		return fmt.Errorf("写入配置文件失败: %w", err)
+	}
+	list, _ := m.v.Get(key).([]interface{})
+	updated := make([]interface{}, len(list)+1)
+	copy(updated, list)
+	updated[len(list)] = merged
+	m.v.Set(key, updated)
+	m.invalidatePluginCache()
+	log.Info().Str("instance", name).Str("type", typ).Msg("已创建插件实例")
+	return nil
+}
+
 // prepareInstanceConfig 校验并补全新配置：名称、类型不能修改，敏感字段的占位值换回原值，
 // 再用新配置初始化一个临时实例（不启动），配置有误时返回错误
 func (m *Manager) prepareInstanceConfig(name string, cfg map[string]interface{}) (kind PluginType, merged, old map[string]interface{}, err error) {
@@ -123,32 +191,47 @@ func (m *Manager) prepareInstanceConfig(name string, cfg map[string]interface{})
 	merged["name"], merged["type"] = name, typ
 	restoreMaskedSecrets(merged, old)
 
+	if err := validateBuiltinInstance(kind, name, typ, merged); err != nil {
+		return "", nil, nil, err
+	}
+	return kind, merged, old, nil
+}
+
+func validateBuiltinInstance(kind PluginType, name, typ string, merged map[string]interface{}) error {
 	if kind == TypeAdapter {
 		a, ok := southbound.Create(typ)
 		if !ok {
-			return "", nil, nil, invalidConfig("未知的适配器类型 %s", typ)
+			return invalidConfig("未知的适配器类型 %s", typ)
 		}
 		data, err := adapterConfigData(merged, name, typ)
 		if err != nil {
-			return "", nil, nil, invalidConfig("配置无法序列化: %v", err)
+			return invalidConfig("配置无法序列化: %v", err)
 		}
 		if err := a.Init(data); err != nil {
-			return "", nil, nil, invalidConfig("配置校验失败: %v", err)
+			return invalidConfig("配置校验失败: %v", err)
 		}
 	} else {
 		// 连接器的 Init 可能连接目标系统（redis 会 ping、jetstream 会建立连接），这里只做结构校验；
 		// 实例正在运行时用新配置重启，失败则回滚（UpdateInstanceConfig）
 		if _, ok := northbound.Registry[typ]; !ok {
-			return "", nil, nil, invalidConfig("未知的连接器类型 %s", typ)
+			return invalidConfig("未知的连接器类型 %s", typ)
 		}
 		if _, err := parseSinkRouting(merged); err != nil {
-			return "", nil, nil, invalidConfig("配置校验失败: %v", err)
+			return invalidConfig("配置校验失败: %v", err)
 		}
-		if _, err := sinkConfigData(merged, name, typ); err != nil {
-			return "", nil, nil, invalidConfig("配置无法序列化: %v", err)
+		data, err := sinkConfigData(merged, name, typ)
+		if err != nil {
+			return invalidConfig("配置无法序列化: %v", err)
+		}
+		var standard northbound.StandardConfig
+		if err := json.Unmarshal(data, &standard); err != nil {
+			return invalidConfig("配置校验失败: %v", err)
+		}
+		if len(standard.Params) > 0 && standard.Params[0] != '{' && string(standard.Params) != "null" {
+			return invalidConfig("params 必须是一个 JSON 对象")
 		}
 	}
-	return kind, merged, old, nil
+	return nil
 }
 
 // ValidateInstanceConfig 只校验，不保存
@@ -226,6 +309,10 @@ func (m *Manager) applyInstanceConfigLocked(path, key, name string, cfg map[stri
 // writeInstanceToFile 在 YAML 文件中找到 key（如 northbound.sinks）列表里 name 匹配的一项并替换，
 // 其余内容（包括注释）保持不变；先写临时文件再改名，避免写到一半的文件
 func writeInstanceToFile(path, key, name string, cfg map[string]interface{}) error {
+	return saveInstanceToFile(path, key, name, cfg, false)
+}
+
+func saveInstanceToFile(path, key, name string, cfg map[string]interface{}, create bool) error {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return err
@@ -237,32 +324,55 @@ func writeInstanceToFile(path, key, name string, cfg map[string]interface{}) err
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return errors.New("配置文件为空")
 	}
-	node := doc.Content[0]
-	for _, part := range strings.Split(key, ".") {
-		node = mappingValue(node, part)
-		if node == nil {
-			return fmt.Errorf("配置文件中没有 %s", key)
+	root := doc.Content[0]
+	if create {
+		// 也检查磁盘上已手动添加、但运行中的网关尚未加载的实例。
+		for _, section := range []struct{ name, list string }{{"southbound", "adapters"}, {"northbound", "sinks"}} {
+			list := mappingValue(mappingValue(root, section.name), section.list)
+			if list != nil && list.Kind == yaml.SequenceNode && yamlInstance(list, name) != nil {
+				return ErrInstanceExists
+			}
 		}
+	}
+	node := root
+	parts := strings.Split(key, ".")
+	for i, part := range parts {
+		if node.Kind != yaml.MappingNode {
+			return fmt.Errorf("配置文件中的 %s 上级必须是映射", key)
+		}
+		child := mappingValue(node, part)
+		if child == nil {
+			if !create {
+				return fmt.Errorf("配置文件中没有 %s", key)
+			}
+			child = &yaml.Node{Tag: "!!null", Kind: yaml.ScalarNode}
+			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: part}, child)
+		}
+		if create && child.Tag == "!!null" {
+			child.Kind, child.Tag, child.Value = yaml.MappingNode, "!!map", ""
+			if i == len(parts)-1 {
+				child.Kind, child.Tag = yaml.SequenceNode, "!!seq"
+			}
+		}
+		node = child
 	}
 	if node.Kind != yaml.SequenceNode {
 		return fmt.Errorf("%s 不是列表", key)
-	}
-	var item *yaml.Node
-	for _, it := range node.Content {
-		if v := mappingValue(it, "name"); v != nil && v.Value == name {
-			item = it
-			break
-		}
-	}
-	if item == nil {
-		return fmt.Errorf("配置文件的 %s 中没有 %s", key, name)
 	}
 	var replacement yaml.Node
 	if err := replacement.Encode(cfg); err != nil {
 		return err
 	}
-	replacement.HeadComment, replacement.LineComment, replacement.FootComment = item.HeadComment, item.LineComment, item.FootComment
-	*item = replacement
+	if create {
+		node.Content = append(node.Content, &replacement)
+	} else {
+		item := yamlInstance(node, name)
+		if item == nil {
+			return fmt.Errorf("配置文件的 %s 中没有 %s", key, name)
+		}
+		replacement.HeadComment, replacement.LineComment, replacement.FootComment = item.HeadComment, item.LineComment, item.FootComment
+		*item = replacement
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -292,6 +402,15 @@ func writeInstanceToFile(path, key, name string, cfg map[string]interface{}) err
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+func yamlInstance(list *yaml.Node, name string) *yaml.Node {
+	for _, item := range list.Content {
+		if field := mappingValue(item, "name"); field != nil && field.Value == name {
+			return item
+		}
+	}
+	return nil
 }
 
 // mappingValue 返回 YAML 映射节点中键对应的值节点

@@ -13,6 +13,17 @@
   },
   "actions": [
     {
+      "type": "transform",
+      "config": {
+        "add_tags": {
+          "vector_processed": "true"
+        },
+        "field": "value.values",
+        "precision": 2,
+        "type": "round"
+      }
+    },
+    {
       "type": "aggregate",
       "config": {
         "forward": true,
@@ -28,17 +39,6 @@
         "output_key": "vector_stats",
         "size": 10,
         "window_type": "count"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "add_tags": {
-          "vector_processed": "true"
-        },
-        "field": "value.values",
-        "precision": 2,
-        "type": "round"
       }
     }
   ],

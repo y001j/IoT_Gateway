@@ -30,6 +30,10 @@ type Alert struct {
 	NotificationChannels []string          `json:"notification_channels,omitempty"`
 	Priority             int               `json:"priority,omitempty"`
 	AutoResolve          bool              `json:"auto_resolve,omitempty"`
+
+	// 去重：同一来源（如规则/设备/数据点）的告警未解决时再次触发，只累加次数并更新最新内容
+	Occurrences    int        `json:"occurrences,omitempty"`      // 触发次数（去重告警从 1 开始）
+	LastOccurredAt *time.Time `json:"last_occurred_at,omitempty"` // 最近一次触发时间
 }
 
 // AlertListRequest 告警列表请求
@@ -51,6 +55,9 @@ type AlertCreateRequest struct {
 	Level       string                 `json:"level" binding:"required"`
 	Source      string                 `json:"source" binding:"required"`
 	Data        map[string]interface{} `json:"data"`
+
+	// DedupKey 非空时，同一键的告警未解决期间不再新建，而是合并到已有告警（仅供内部使用，不从请求解析）
+	DedupKey string `json:"-"`
 }
 
 // AlertUpdateRequest 更新告警请求
@@ -130,21 +137,38 @@ type AlertRuleTestResponse struct {
 
 // NotificationChannel 通知渠道
 type NotificationChannel struct {
-	ID        string                 `json:"id"`
-	Name      string                 `json:"name"`
-	Type      string                 `json:"type"` // email, webhook, sms, slack, etc.
-	Enabled   bool                   `json:"enabled"`
-	Config    map[string]interface{} `json:"config"`
-	CreatedAt time.Time              `json:"created_at"`
-	UpdatedAt time.Time              `json:"updated_at"`
+	ID      string                 `json:"id"`
+	Name    string                 `json:"name"`
+	Type    string                 `json:"type"` // email, webhook, sms, slack, dingtalk
+	Enabled bool                   `json:"enabled"`
+	Config  map[string]interface{} `json:"config"`
+	// MinLevel 自动通知的最低告警级别（info/warning/error/critical）：达到该级别的新告警自动发送到此渠道。
+	// 为空时不自动发送，只在规则告警的 notify 中指定此渠道时发送
+	MinLevel string `json:"min_level,omitempty"`
+	// NotifyResolved 告警解决时也发送通知
+	NotifyResolved bool      `json:"notify_resolved,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// NotificationRecord 一次通知的投递结果，保存在告警的 Data["notifications"] 中
+type NotificationRecord struct {
+	ChannelID   string    `json:"channel_id"`
+	ChannelName string    `json:"channel_name"`
+	Event       string    `json:"event"` // created / resolved
+	Success     bool      `json:"success"`
+	Error       string    `json:"error,omitempty"`
+	SentAt      time.Time `json:"sent_at"`
 }
 
 // NotificationChannelCreateRequest 创建通知渠道请求
 type NotificationChannelCreateRequest struct {
-	Name    string                 `json:"name" binding:"required"`
-	Type    string                 `json:"type" binding:"required"`
-	Enabled bool                   `json:"enabled"`
-	Config  map[string]interface{} `json:"config"`
+	Name           string                 `json:"name" binding:"required"`
+	Type           string                 `json:"type" binding:"required"`
+	Enabled        bool                   `json:"enabled"`
+	Config         map[string]interface{} `json:"config"`
+	MinLevel       string                 `json:"min_level"`
+	NotifyResolved bool                   `json:"notify_resolved"`
 }
 
 // NotificationChannelUpdateRequest 更新通知渠道请求
@@ -152,5 +176,8 @@ type NotificationChannelUpdateRequest struct {
 	Name    string                 `json:"name"`
 	Type    string                 `json:"type"`
 	Enabled bool                   `json:"enabled"`
-	Config  map[string]interface{} `json:"config"`
+	Config  map[string]interface{} `json:"config"` // 值为 "******" 的敏感字段沿用原值
+	// 不传时保持原值
+	MinLevel       *string `json:"min_level"`
+	NotifyResolved *bool   `json:"notify_resolved"`
 }

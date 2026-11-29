@@ -182,7 +182,8 @@ func (a *MQTTSubAdapter) initWithConfig(config *config.MQTTSubConfig) error {
 	opts.SetUsername(config.Username)
 	opts.SetPassword(config.Password)
 	opts.SetAutoReconnect(true)
-	opts.SetConnectRetry(true)
+	opts.SetConnectRetry(false)
+	opts.SetConnectTimeout(4 * time.Second)
 	opts.SetMaxReconnectInterval(30 * time.Second)
 	opts.SetCleanSession(true)
 	opts.SetOrderMatters(false)
@@ -218,6 +219,21 @@ func (a *MQTTSubAdapter) initWithConfig(config *config.MQTTSubConfig) error {
 	return nil
 }
 
+func (a *MQTTSubAdapter) ConfiguredPoints() []southbound.ConfiguredPoint {
+	points := make([]southbound.ConfiguredPoint, 0, len(a.topics))
+	for _, topic := range a.topics {
+		points = append(points, southbound.ConfiguredPoint{DeviceID: a.pointDeviceID(topic), Key: topic.Key, DataType: topic.Type})
+	}
+	return points
+}
+
+func (a *MQTTSubAdapter) pointDeviceID(topic TopicConfig) string {
+	if topic.DeviceID != "" {
+		return topic.DeviceID
+	}
+	return a.deviceID
+}
+
 // Start 启动适配器
 func (a *MQTTSubAdapter) Start(ctx context.Context, ch chan<- model.Point) error {
 	a.mutex.Lock()
@@ -230,10 +246,13 @@ func (a *MQTTSubAdapter) Start(ctx context.Context, ch chan<- model.Point) error
 	// 每次启动使用新的停止通道，支持 Stop 后再次 Start
 	a.stopCh = make(chan struct{})
 
-	// 连接MQTT代理
-	if token := a.client.Connect(); token.Wait() && token.Error() != nil {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// 初次连接必须有界，避免管理器在代理不可用时一直等待。
+	if err := waitStartupToken(startup, a.client.Connect()); err != nil {
 		a.running = false
-		return fmt.Errorf("连接MQTT代理失败: %w", token.Error())
+		a.client.Disconnect(0)
+		return fmt.Errorf("连接MQTT代理失败: %w", err)
 	}
 
 	// 订阅所有配置的主题
@@ -242,9 +261,14 @@ func (a *MQTTSubAdapter) Start(ctx context.Context, ch chan<- model.Point) error
 		handler := a.createMessageHandler(topicCfg, ch)
 
 		// 订阅主题
-		if token := a.client.Subscribe(topicCfg.Topic, topicCfg.QoS, handler); token.Wait() && token.Error() != nil {
+		if err := waitStartupToken(startup, a.client.Subscribe(topicCfg.Topic, topicCfg.QoS, handler)); err != nil {
+			if startup.Err() != nil {
+				a.running = false
+				a.client.Disconnect(0)
+				return fmt.Errorf("订阅MQTT主题失败: %w", err)
+			}
 			log.Error().
-				Err(token.Error()).
+				Err(err).
 				Str("name", a.Name()).
 				Str("topic", topicCfg.Topic).
 				Msg("订阅MQTT主题失败")
@@ -294,6 +318,15 @@ func (a *MQTTSubAdapter) Start(ctx context.Context, ch chan<- model.Point) error
 	return nil
 }
 
+func waitStartupToken(ctx context.Context, token mqtt.Token) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-token.Done():
+		return token.Error()
+	}
+}
+
 // createMessageHandler 创建MQTT消息处理函数
 func (a *MQTTSubAdapter) createMessageHandler(topicCfg TopicConfig, ch chan<- model.Point) mqtt.MessageHandler {
 	return func(client mqtt.Client, msg mqtt.Message) {
@@ -310,11 +343,7 @@ func (a *MQTTSubAdapter) createMessageHandler(topicCfg TopicConfig, ch chan<- mo
 		var value interface{}
 		var dataType model.DataType
 
-		// 确定设备ID
-		deviceID := topicCfg.DeviceID
-		if deviceID == "" {
-			deviceID = a.deviceID
-		}
+		deviceID := a.pointDeviceID(topicCfg)
 
 		// 尝试解析JSON
 		var jsonData map[string]interface{}

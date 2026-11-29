@@ -487,15 +487,33 @@ func TestAggregateResultForwardingBothFormats(t *testing.T) {
 		if err := s.processRule(rule, in); err != nil {
 			t.Fatal(err)
 		}
-		msg, err := sub.NextMsg(2 * time.Second)
-		if err != nil {
-			t.Fatalf("[%s] 聚合结果未转发: %v", format, err)
+		// 主函数发布到输出键，其余函数发布到 <输出键>_<函数名>（以前 avg、min 的结果丢失）
+		got := map[string]model.Point{}
+		for i := 0; i < 3; i++ {
+			msg, err := sub.NextMsg(2 * time.Second)
+			if err != nil {
+				t.Fatalf("[%s] 聚合结果未转发: %v", format, err)
+			}
+			if msg.Header.Get(RuleOutputHeader) != RuleOutputHeaderValue {
+				t.Fatalf("[%s] 消息头错误: %v", format, msg.Header)
+			}
+			var p model.Point
+			json.Unmarshal(msg.Data, &p)
+			got[msg.Subject] = p
 		}
-		if msg.Subject != "iot.rules.aggregate.dev-1.temp_stat" || msg.Header.Get(RuleOutputHeader) != RuleOutputHeaderValue {
-			t.Fatalf("[%s] 主题/消息头错误: %s %v", format, msg.Subject, msg.Header)
+		if v := got["iot.rules.aggregate.dev-1.temp_stat_avg"].Value; v != 20.0 {
+			t.Fatalf("[%s] avg 结果 = %v (%v)", format, v, got)
 		}
-		var out model.Point
-		json.Unmarshal(msg.Data, &out)
+		if v := got["iot.rules.aggregate.dev-1.temp_stat_min"].Value; v != 10.0 {
+			t.Fatalf("[%s] min 结果 = %v", format, v)
+		}
+		out, ok := got["iot.rules.aggregate.dev-1.temp_stat"]
+		if !ok {
+			t.Fatalf("[%s] 主结果未发布: %v", format, got)
+		}
+		if v, _ := out.GetTag("agg_min"); v != "10" {
+			t.Fatalf("[%s] 应带上所有函数结果的标签: agg_min=%q", format, v)
+		}
 		// 按 functions 配置顺序取第一个（max），而不是随机的 map 遍历顺序
 		if out.Value.(float64) != 30 {
 			t.Fatalf("[%s] 聚合值 = %v，应为 functions 配置中的第一个函数 max", format, out.Value)

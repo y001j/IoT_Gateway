@@ -553,6 +553,26 @@ const ComplexActionForm: React.FC<ComplexActionFormProps> = ({
         </Col>
       </Row>
       
+      <Row gutter={16}>
+        <Col span={12}>
+          <Form.Item label="持续时间" tooltip="条件需要持续成立多久才告警，如 30s、5m；留空表示立即告警">
+            <Input
+              placeholder="如 30s, 5m"
+              value={cfgString(action.config.for, '')}
+              onChange={(e) => updateActionConfig(index, 'for', e.target.value)}
+            />
+          </Form.Item>
+        </Col>
+        <Col span={12}>
+          <Form.Item label="恢复后自动解决" tooltip="开启后每次异常只告警一次，数据恢复正常时自动解决告警">
+            <Switch
+              checked={action.config.resolve_on_recover === true}
+              onChange={(checked) => updateActionConfig(index, 'resolve_on_recover', checked)}
+            />
+          </Form.Item>
+        </Col>
+      </Row>
+      
       <Form.Item label="告警消息">
         <TextArea
           rows={2}

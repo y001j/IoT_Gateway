@@ -5,6 +5,7 @@ import { CompositeDataSelector } from './CompositeDataSelector';
 import { parseCompositeData, type CompositeDataItem } from '../../utils/compositeData';
 import { useRealTimeData } from '../../hooks/useRealTimeData';
 import { monitoringService } from '../../services/monitoringService';
+import { appendFlowHistory, detectCompositeType, flowSubject, flowSummary, splitSeriesKey, type FlowHistory } from '../../utils/dataFlow';
 import { ClearOutlined, PauseOutlined, PlayCircleOutlined, DownloadOutlined, ReloadOutlined, ApiOutlined, WifiOutlined  } from '@ant-design/icons';
 import type { DataFlowMetrics } from '../../types/monitoring';
 
@@ -46,6 +47,8 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
   const [dataSource, setDataSource] = useState<'websocket' | 'api' | 'mixed'>('api');
   const [lastApiUpdate, setLastApiUpdate] = useState<Date | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  // API 模式下每个序列的历史（接口每次只返回各序列的最新值，前端累积成曲线）
+  const [apiHistory, setApiHistory] = useState<FlowHistory>({});
   
   // 复合数据类型状态
   const [showCompositeViewer, setShowCompositeViewer] = useState(false);
@@ -63,6 +66,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
         limit: 100
       });
       setApiData(metrics.metrics || []);
+      setApiHistory((prev) => appendFlowHistory(prev, metrics.metrics || [], maxChartPoints));
       setLastApiUpdate(new Date());
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : '未知错误';
@@ -71,7 +75,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
     } finally {
       setApiLoading(false);
     }
-  }, []);
+  }, [maxChartPoints]);
 
   // 自动刷新API数据
   useEffect(() => {
@@ -95,20 +99,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           const parsed = JSON.parse(metric.last_value);
           if (parsed && typeof parsed === 'object') {
             parsedValue = parsed;
-            // 根据字段特征检测复合数据类型
-            if (parsed.latitude !== undefined && parsed.longitude !== undefined) {
-              detectedDataType = 'location';
-            } else if (parsed.x !== undefined && parsed.y !== undefined && parsed.z !== undefined) {
-              detectedDataType = 'vector3d';
-            } else if (parsed.r !== undefined && parsed.g !== undefined && parsed.b !== undefined) {
-              detectedDataType = 'color';
-            } else if (parsed.values && Array.isArray(parsed.values)) {
-              detectedDataType = 'vector';
-            } else if (parsed.elements && Array.isArray(parsed.elements)) {
-              detectedDataType = 'array';
-            } else {
-              detectedDataType = 'object';
-            }
+            detectedDataType = detectCompositeType(parsed as Record<string, unknown>);
           } else {
             detectedDataType = 'string';
           }
@@ -121,25 +112,12 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
       } else if (typeof metric.last_value === 'object' && metric.last_value !== null) {
         const obj = metric.last_value as Record<string, unknown>;
         parsedValue = obj;
-        // 检测已经是对象格式的复合数据
-        if (obj.latitude !== undefined && obj.longitude !== undefined) {
-          detectedDataType = 'location';
-        } else if (obj.x !== undefined && obj.y !== undefined && obj.z !== undefined) {
-          detectedDataType = 'vector3d';
-        } else if (obj.r !== undefined && obj.g !== undefined && obj.b !== undefined) {
-          detectedDataType = 'color';
-        } else if (obj.values && Array.isArray(obj.values)) {
-          detectedDataType = 'vector';
-        } else if (obj.elements && Array.isArray(obj.elements)) {
-          detectedDataType = 'array';
-        } else {
-          detectedDataType = 'object';
-        }
+        detectedDataType = detectCompositeType(obj);
       }
 
       return {
         timestamp: new Date(metric.last_timestamp),
-        subject: `iot.data.${metric.adapter_name}.${metric.device_id}.${metric.key}`,
+        subject: flowSubject(metric.device_id, metric.key),
         data: {
           device_id: metric.device_id,
           key: metric.key,
@@ -193,6 +171,12 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
     
     return [];
   }, [wsData.iotData, apiData, dataSource, isConnected, convertApiToWebSocketFormat]);
+
+  // 当前是否使用 API 数据（与 effectiveData 的选择逻辑一致）
+  const usingApi = apiData.length > 0 && !(dataSource === 'websocket' && wsData.iotData.length > 0 && isConnected);
+
+  // 数据流汇总（基于 API 的每序列速率，按设备、数据键筛选）
+  const flow = useMemo(() => flowSummary(apiData, selectedDevice, selectedKey), [apiData, selectedDevice, selectedKey]);
 
   // 解析复合数据类型
   const compositeData = useMemo(() => {
@@ -326,8 +310,18 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
     const colors = ['#1890ff', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16'];
     let colorIndex = 0;
 
-    // 处理普通数据
-    filteredData.forEach(item => {
+    if (usingApi && !isPaused) {
+      // API 模式：用累积的历史画曲线（以前每次轮询整体替换，每条曲线只有一个点）
+      Object.entries(apiHistory).forEach(([sk, points]) => {
+        const [dev, k] = splitSeriesKey(sk);
+        if ((selectedDevice !== 'all' && dev !== selectedDevice) || (selectedKey !== 'all' && k !== selectedKey)) return;
+        seriesMap.set(`${dev}-${k}`, { data: points.map((p) => ({ timestamp: p.timestamp, value: p.value })), color: colors[colorIndex % colors.length] });
+        colorIndex++;
+      });
+    }
+
+    // 处理普通数据（WebSocket 模式，或 API 模式下暂停时冻结的数据）
+    (usingApi && !isPaused ? [] : filteredData).forEach(item => {
       const dataType = item.data?.data_type || 'unknown';
       let plotValue: number | undefined;
       let seriesName = `${item.data?.device_id || 'unknown'}-${item.data?.key || 'value'}`;
@@ -398,46 +392,13 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
       type: 'line' as const,
       smooth: true,
     }));
-  }, [filteredData, maxChartPoints, showCompositeViewer, filteredCompositeData, componentSelections, compositeViewMode]);
+  }, [filteredData, maxChartPoints, showCompositeViewer, filteredCompositeData, componentSelections, compositeViewMode, usingApi, isPaused, apiHistory, selectedDevice, selectedKey]);
 
   // 统计信息 - 基于扩展数据
   const statistics = useMemo(() => {
-    const now = new Date();
-    const lastMinute = new Date(now.getTime() - 60000);
-    const last5Minutes = new Date(now.getTime() - 300000);
-    
     // 使用扩展数据进行统计
     const baseData = showCompositeViewer ? expandedData : filteredData;
     
-    const recentData = baseData.filter(item => {
-      const timestamp = new Date(item.timestamp || Date.now());
-      return timestamp > lastMinute;
-    });
-    
-    const recent5MinData = baseData.filter(item => {
-      const timestamp = new Date(item.timestamp || Date.now());
-      return timestamp > last5Minutes;
-    });
-
-    // 计算数值型数据的统计 - 包含复合数据分量
-    const numericData = baseData.filter(item => {
-      return typeof item.data?.value === 'number' || 
-             (typeof item.data?.derived_values?.display_value === 'number');
-    });
-    
-    const numericValues = numericData.map(item => {
-      if (typeof item.data?.value === 'number') {
-        return item.data.value;
-      } else if (typeof item.data?.derived_values?.display_value === 'number') {
-        return item.data.derived_values.display_value;
-      }
-      return 0;
-    });
-    
-    const avgValue = numericValues.length > 0 
-      ? numericValues.reduce((sum, val) => sum + val, 0) / numericValues.length 
-      : 0;
-
     // 统计数据类型分布 - 基于显示的数据
     const dataTypeStats = new Map<string, number>();
     baseData.forEach(item => {
@@ -459,13 +420,9 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
     };
 
     return {
-      totalPoints: baseData.length,
-      recentPoints: recentData.length,
-      recent5MinPoints: recent5MinData.length,
+      shownItems: baseData.length,
       devicesCount: devices.length,
       dataKeysCount: dataKeys.length,
-      avgValue: avgValue,
-      numericPointsCount: numericData.length,
       dataTypeStats: Object.fromEntries(dataTypeStats),
       composite: compositeStats,
     };
@@ -780,7 +737,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
             </Select>
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Space>
+            <Space wrap>
               <Button
                 size="small"
                 icon={isPaused ? <PlayCircleOutlined /> : <PauseOutlined />}
@@ -800,7 +757,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           </Col>
           {enableCompositeDataViewer && compositeData.length > 0 && (
             <Col xs={24} sm={12} md={6}>
-              <Space>
+              <Space wrap>
                 <span style={{ fontSize: '12px' }}>复合数据:</span>
                 <Switch
                   size="small"
@@ -825,7 +782,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           )}
           
           <Col xs={24} sm={12} md={6}>
-            <Space>
+            <Space wrap>
               <Button
                 size="small"
                 icon={<DownloadOutlined />}
@@ -901,7 +858,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           showIcon
           style={{ marginBottom: 16 }}
           action={
-            <Space>
+            <Space wrap>
               <Button size="small" onClick={fetchApiData} loading={apiLoading}>
                 刷新API
               </Button>
@@ -922,65 +879,55 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
         />
       )}
 
-      {/* 统计信息 */}
+      {/* 统计信息：基于接口返回的每序列速率（以前"总数据点"数的是序列个数，"数值平均值"把不同物理量混在一起平均） */}
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
         <Col xs={12} sm={8} md={4}>
           <Card size="small">
             <Statistic
-              title="总数据点"
-              value={statistics.totalPoints}
-              valueStyle={{ fontSize: '15px' }}
-              suffix={
-                <span style={{ fontSize: '10px', color: '#999' }}>
-                  ({dataSource === 'websocket' ? 'WS' : dataSource === 'api' ? 'API' : '混合'})
-                </span>
-              }
+              title="总速率"
+              value={flow.totalRate.toFixed(1)}
+              suffix={<span style={{ fontSize: '11px' }}>点/秒</span>}
+              valueStyle={{ fontSize: '15px', color: flow.totalRate > 0 ? '#52c41a' : '#666' }}
             />
           </Card>
         </Col>
         <Col xs={12} sm={8} md={4}>
           <Card size="small">
             <Statistic
-              title="最近1分钟"
-              value={statistics.recentPoints}
-              valueStyle={{ fontSize: '15px', color: statistics.recentPoints > 0 ? '#52c41a' : '#666' }}
+              title="吞吐量"
+              value={(flow.totalBytesRate / 1024).toFixed(1)}
+              suffix={<span style={{ fontSize: '11px' }}>KB/s</span>}
+              valueStyle={{ fontSize: '15px' }}
             />
           </Card>
         </Col>
         <Col xs={12} sm={8} md={4}>
           <Card size="small">
             <Statistic
-              title="最近5分钟"
-              value={statistics.recent5MinPoints}
-              valueStyle={{ fontSize: '15px', color: statistics.recent5MinPoints > 0 ? '#1890ff' : '#666' }}
+              title="活跃序列"
+              value={flow.activeSeries}
+              suffix={<span style={{ fontSize: '11px', color: '#999' }}>/ {flow.totalSeries}（1 分钟内有数据）</span>}
+              valueStyle={{ fontSize: '15px', color: flow.activeSeries > 0 ? '#1890ff' : '#666' }}
             />
           </Card>
         </Col>
         <Col xs={12} sm={6} md={3}>
           <Card size="small">
-            <Statistic
-              title="设备数量"
-              value={statistics.devicesCount}
-              valueStyle={{ fontSize: '15px' }}
-            />
+            <Statistic title="设备数量" value={usingApi ? flow.devices : statistics.devicesCount} valueStyle={{ fontSize: '15px' }} />
           </Card>
         </Col>
         <Col xs={12} sm={6} md={3}>
           <Card size="small">
-            <Statistic
-              title="数据字段"
-              value={statistics.dataKeysCount}
-              valueStyle={{ fontSize: '15px' }}
-            />
+            <Statistic title="数据字段" value={usingApi ? flow.keys : statistics.dataKeysCount} valueStyle={{ fontSize: '15px' }} />
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
           <Card size="small">
             <Statistic
-              title="数值平均值"
-              value={statistics.avgValue.toFixed(2)}
-              valueStyle={{ fontSize: '15px', color: statistics.numericPointsCount > 0 ? '#722ed1' : '#666' }}
-              suffix={statistics.numericPointsCount > 0 ? `(${statistics.numericPointsCount}个数值)` : '(无数值)'}
+              title="采集延迟（最近）"
+              value={flow.avgLatencyMs > 0 ? flow.avgLatencyMs.toFixed(1) : '--'}
+              suffix={flow.avgLatencyMs > 0 ? <span style={{ fontSize: '11px' }}>ms</span> : undefined}
+              valueStyle={{ fontSize: '15px', color: flow.avgLatencyMs > 1000 ? '#faad14' : undefined }}
             />
           </Card>
         </Col>

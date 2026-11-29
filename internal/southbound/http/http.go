@@ -191,6 +191,27 @@ func (a *HTTPAdapter) initWithConfig(config *config.HTTPConfig) error {
 	return nil
 }
 
+func (a *HTTPAdapter) ConfiguredPoints() []southbound.ConfiguredPoint {
+	var points []southbound.ConfiguredPoint
+	for _, endpoint := range a.endpoints {
+		for _, dp := range endpoint.DataPoints {
+			points = append(points, southbound.ConfiguredPoint{DeviceID: a.pointDeviceID(dp), Key: dp.Key,
+				DataType: dp.Type, Interval: a.interval})
+		}
+	}
+	return points
+}
+
+func (a *HTTPAdapter) pointDeviceID(dp DataPoint) string {
+	if dp.DeviceID != "" {
+		return dp.DeviceID
+	}
+	if a.deviceID != "" {
+		return a.deviceID
+	}
+	return "http"
+}
+
 // Start 启动适配器
 func (a *HTTPAdapter) Start(ctx context.Context, ch chan<- model.Point) error {
 	a.mutex.Lock()
@@ -277,14 +298,7 @@ func (a *HTTPAdapter) pollEndpoint(ctx context.Context, endpoint Endpoint, ch ch
 
 	// 处理每个数据点
 	for _, dp := range endpoint.DataPoints {
-		// 确定设备ID
-		deviceID := dp.DeviceID
-		if deviceID == "" {
-			deviceID = a.deviceID
-		}
-		if deviceID == "" {
-			deviceID = "http"
-		}
+		deviceID := a.pointDeviceID(dp)
 
 		var value interface{}
 		var dataType model.DataType

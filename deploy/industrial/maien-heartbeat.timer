@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic Maien Relay fleet heartbeat
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+RandomizedDelaySec=10s
+
+[Install]
+WantedBy=timers.target

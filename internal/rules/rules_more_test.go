@@ -54,7 +54,8 @@ func TestBuiltinAlertHandlerThrottleTemplateAndWebhook(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	h := &BuiltinAlertHandler{natsConn: nc, throttleMap: map[string]time.Time{}}
+	h := NewBuiltinAlertHandler(nc)
+	defer h.Close()
 	rule := &Rule{ID: "r1", Name: "高温"}
 	cfg := map[string]interface{}{
 		"level":    "critical",

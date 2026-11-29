@@ -4,39 +4,11 @@ import { LoginCredentials, ChangePasswordPayload, UpdateProfilePayload } from '.
 
 export const authService = {
   async login(credentials: LoginCredentials) {
-    console.log('🚀 AuthService.login 开始', credentials.username);
-    
     const { setTokens, setUser } = useAuthStore.getState();
-    console.log('📋 当前认证状态:', useAuthStore.getState());
-    
     const response = await api.post('/auth/login', credentials);
-    
-    console.log('🔍 登录API完整响应:', response);
-    console.log('🔍 响应数据结构:', response.data);
-    
     const { token, refresh_token, user } = response.data.data;
-    
-    // 后端可能不返回refresh_token，使用token作为refresh_token
-    const refreshToken = refresh_token || token;
-    
-    console.log('🔐 提取的认证信息详细:', {
-      token: token ? `${token.substring(0, 30)}...` : 'MISSING',
-      refresh_token_original: refresh_token,
-      refresh_token_used: refreshToken ? `${refreshToken.substring(0, 30)}...` : 'MISSING',
-      user: user,
-      hasToken: !!token,
-      hasRefreshToken: !!refreshToken,
-      hasUser: !!user
-    });
-    
-    console.log('📞 即将调用 setTokens...');
-    setTokens(token, refreshToken);
-    
-    console.log('📞 即将调用 setUser...');
+    setTokens(token, refresh_token || token);
     setUser(user);
-    
-    console.log('📋 设置完成后的认证状态:', useAuthStore.getState());
-    
     return response.data.data;
   },
 

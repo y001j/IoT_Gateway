@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 	"github.com/y001j/iot-gateway/internal/web/models"
@@ -14,6 +16,7 @@ import (
 type RuleHandler struct {
 	*BaseHandler
 	ruleService services.RuleService
+	mutationMu  sync.Mutex
 }
 
 // NewRuleHandler 创建规则处理器
@@ -22,6 +25,34 @@ func NewRuleHandler(ruleService services.RuleService) *RuleHandler {
 		BaseHandler: &BaseHandler{},
 		ruleService: ruleService,
 	}
+}
+
+func hasDeviceWrite(actions []models.RuleAction) bool {
+	for _, action := range actions {
+		if strings.EqualFold(strings.TrimSpace(action.Type), "write") {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *RuleHandler) canChangeRule(c *gin.Context, id string, actions []models.RuleAction) bool {
+	if h.HasRole(c, "admin") {
+		return true
+	}
+	protected := hasDeviceWrite(actions)
+	if id != "" && !protected {
+		existing, err := h.ruleService.GetRule(id)
+		if err != nil {
+			h.ErrorResponse(c, http.StatusNotFound, err.Error())
+			return false
+		}
+		protected = hasDeviceWrite(existing.Actions)
+	}
+	if protected {
+		h.ErrorResponse(c, http.StatusForbidden, "只有管理员可以管理包含设备写入动作的规则")
+	}
+	return !protected
 }
 
 // GetRules 获取规则列表
@@ -89,6 +120,12 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 		h.ErrorResponse(c, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	h.mutationMu.Lock()
+	defer h.mutationMu.Unlock()
+	if !h.canChangeRule(c, "", req.Actions) {
+		return
+	}
+
 	rule, err := h.ruleService.CreateRule(&req)
 	if err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
@@ -115,6 +152,12 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 		h.ErrorResponse(c, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	h.mutationMu.Lock()
+	defer h.mutationMu.Unlock()
+	if !h.canChangeRule(c, id, req.Actions) {
+		return
+	}
+
 	rule, err := h.ruleService.UpdateRule(id, &req)
 	if err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
@@ -134,6 +177,12 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 // @Router /rules/{id} [delete]
 func (h *RuleHandler) DeleteRule(c *gin.Context) {
 	id := c.Param("id")
+	h.mutationMu.Lock()
+	defer h.mutationMu.Unlock()
+	if !h.canChangeRule(c, id, nil) {
+		return
+	}
+
 	if err := h.ruleService.DeleteRule(id); err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
@@ -152,6 +201,12 @@ func (h *RuleHandler) DeleteRule(c *gin.Context) {
 // @Router /rules/{id}/enable [post]
 func (h *RuleHandler) EnableRule(c *gin.Context) {
 	id := c.Param("id")
+	h.mutationMu.Lock()
+	defer h.mutationMu.Unlock()
+	if !h.canChangeRule(c, id, nil) {
+		return
+	}
+
 	if err := h.ruleService.EnableRule(id); err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
@@ -170,6 +225,9 @@ func (h *RuleHandler) EnableRule(c *gin.Context) {
 // @Router /rules/{id}/disable [post]
 func (h *RuleHandler) DisableRule(c *gin.Context) {
 	id := c.Param("id")
+	h.mutationMu.Lock()
+	defer h.mutationMu.Unlock()
+
 	if err := h.ruleService.DisableRule(id); err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return

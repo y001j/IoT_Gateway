@@ -1,0 +1,13 @@
+[Unit]
+Description=Send Maien Relay fleet heartbeat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/maien-fleet/heartbeat.env
+ExecStart=/usr/local/sbin/maien-gatewayctl heartbeat
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

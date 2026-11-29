@@ -39,12 +39,13 @@ func TestOneOfAllowsEmpty(t *testing.T) {
 func TestSliceElementsAreValidated(t *testing.T) {
 	p := NewParserWithDefaults(GetDefaultModbusConfig())
 	cases := map[string]string{
-		"寄存器类型非法":     `{"name":"x","type":"modbus","host":"h","registers":[{"type":"bogus","device_id":"d","key":"k"}]}`,
-		"数据类型非法":      `{"name":"x","type":"modbus","host":"h","registers":[{"type":"coil","data_type":"int128","device_id":"d","key":"k"}]}`,
-		"缺少device_id": `{"name":"x","type":"modbus","host":"h","registers":[{"type":"coil","key":"k"}]}`,
-		"字节序非法":       `{"name":"x","type":"modbus","host":"h","byte_order":"XYZW","registers":[{"type":"coil","device_id":"d","key":"k"}]}`,
-		"协议非法":        `{"name":"x","type":"modbus","host":"h","protocol":"udp","registers":[{"type":"coil","device_id":"d","key":"k"}]}`,
-		"缺少寄存器":       `{"name":"x","type":"modbus","host":"h","registers":[]}`,
+		"寄存器类型非法":   `{"name":"x","type":"modbus","host":"h","registers":[{"type":"bogus","device_id":"d","key":"k"}]}`,
+		"数据类型非法":    `{"name":"x","type":"modbus","host":"h","registers":[{"type":"coil","data_type":"int128","device_id":"d","key":"k"}]}`,
+		"字节序非法":     `{"name":"x","type":"modbus","host":"h","byte_order":"XYZW","registers":[{"type":"coil","device_id":"d","key":"k"}]}`,
+		"协议非法":      `{"name":"x","type":"modbus","host":"h","protocol":"udp","registers":[{"type":"coil","device_id":"d","key":"k"}]}`,
+		"从站缺少寄存器":   `{"name":"x","type":"modbus","host":"h","slaves":[{"slave_id":2,"registers":[]}]}`,
+		"从站寄存器类型非法": `{"name":"x","type":"modbus","host":"h","slaves":[{"slave_id":2,"registers":[{"type":"bogus","key":"k"}]}]}`,
+		"从站地址越界":    `{"name":"x","type":"modbus","host":"h","slaves":[{"slave_id":300,"registers":[{"type":"coil","key":"k"}]}]}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

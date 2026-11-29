@@ -16,11 +16,12 @@ import (
 	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
 	"github.com/y001j/iot-gateway/internal/testutil"
+	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
 	"github.com/y001j/iot-gateway/internal/web/models"
 	"github.com/y001j/iot-gateway/internal/web/services"
 )
 
-// newPluginRouter 创建带一个运行中的 mock 适配器的路由
+// newPluginRouter 创建带一个运行中的 test_source 适配器的路由
 func newPluginRouter(t *testing.T) http.Handler {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -29,9 +30,9 @@ func newPluginRouter(t *testing.T) http.Handler {
 	_, nc := testutil.StartNATS(t)
 	v := viper.New()
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "mock1", "type": "mock",
-		"config": map[string]interface{}{"name": "mock1", "type": "mock", "interval": "50ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "min_value": 1.0, "max_value": 2.0}}},
+		"name": "mock1", "type": "test_source",
+		"config": map[string]interface{}{"name": "mock1", "type": "test_source", "interval": "50ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "value": 1.5}}},
 	}})
 	pm := plugin.NewManager(t.TempDir(), nc, v)
 	if err := pm.Init(nil); err != nil {
@@ -68,7 +69,7 @@ func TestPluginDetailEndpoints(t *testing.T) {
 			t.Errorf("GET %s = %d %s", path, code, resp.Message)
 		}
 	}
-	code, resp := doJSON(t, r, "POST", "/api/v1/plugins/mock1/config/validate", tok, map[string]interface{}{"config": map[string]interface{}{"name": "mock1", "type": "mock"}})
+	code, resp := doJSON(t, r, "POST", "/api/v1/plugins/mock1/config/validate", tok, map[string]interface{}{"config": map[string]interface{}{"name": "mock1", "type": "test_source"}})
 	if code != 200 {
 		t.Fatalf("validate = %d %s", code, resp.Message)
 	}

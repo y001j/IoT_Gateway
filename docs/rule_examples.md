@@ -1,905 +1,268 @@
-# 规则示例集合
+# 规则示例
 
-> 版本：v1.2 &nbsp;&nbsp; 作者：IoT Gateway Team &nbsp;&nbsp; 日期：2025-08-14
+常见场景的规则写法。字段和动作的完整说明见 [规则引擎](rule_engine.md)，仓库 `rules/` 目录下还有一组可以直接运行的示例（见 [rules/README.md](../rules/README.md)）。
 
-本文档提供了IoT Gateway规则引擎的丰富示例，涵盖基础规则、复合数据处理、性能监控和高级分析场景。
+本文的 JSON 示例都通过规则引擎的校验（`go test ./internal/rules/actions/ -run TestDocJSONExamplesAreValid`）。
 
-## 1. 基础规则示例
+写规则前记住两点：
 
-### 1.1 温度告警规则
+- **每个数据点只有一个 `key` 和一个 `value`**。条件里先用 `key`（和 `device_id`）选出数据点，再判断 `value`；不要写 `"field": "temperature"`，那会被当成标签名。
+- 条件里写明 `device_id` / `key` 的等值条件，规则索引才能跳过无关的数据点。
+
+## 1. 阈值告警
+
+温度超过 40 时告警，同一设备 5 分钟内只告警一次。
+
 ```json
 {
-  "id": "temperature_alert",
-  "name": "温度告警规则",
-  "description": "当温度超过40度时发送报警",
+  "id": "temperature_high",
+  "name": "温度过高",
   "enabled": true,
-  "priority": 100,
   "conditions": {
-    "type": "and",
     "and": [
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq",
-        "value": "temperature"
-      },
-      {
-        "type": "simple", 
-        "field": "value",
-        "operator": "gt",
-        "value": 40
-      }
+      {"field": "key", "operator": "eq", "value": "temperature"},
+      {"field": "value", "operator": "gt", "value": 40}
     ]
   },
   "actions": [
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "设备{{.DeviceID}}温度过高: {{.Value}}°C",
-        "channels": ["console", "webhook"],
-        "throttle": "5m"
-      }
-    }
+    {"type": "alert", "config": {"level": "warning", "message": "{{.DeviceID}} 温度 {{.Value}}，超过 40", "throttle": "5m"}}
   ]
 }
 ```
 
-### 1.2 湿度范围检查
+## 2. 持续异常才告警，恢复后自动解决
+
+压力持续 1 分钟高于 1.6 才告警；回落后发布恢复事件，Web 端的告警自动解决。
+
 ```json
 {
-  "id": "humidity_range_check",
-  "name": "湿度范围检查",
-  "description": "监控湿度是否在正常范围内",
+  "id": "pressure_sustained_high",
+  "name": "压力持续偏高",
   "enabled": true,
-  "priority": 80,
   "conditions": {
-    "type": "and",
     "and": [
-      {
-        "type": "simple",
-        "field": "key", 
-        "operator": "eq",
-        "value": "humidity"
-      },
-      {
-        "type": "or",
-        "or": [
-          {
-            "type": "simple",
-            "field": "value",
-            "operator": "lt",
-            "value": 30
-          },
-          {
-            "type": "simple",
-            "field": "value",
-            "operator": "gt", 
-            "value": 80
-          }
-        ]
-      }
+      {"field": "key", "operator": "eq", "value": "pressure"},
+      {"field": "value", "operator": "gt", "value": 1.6}
     ]
   },
   "actions": [
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "设备{{.DeviceID}}湿度异常: {{.Value}}%"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "add_tags": {
-          "status": "abnormal",
-          "check_time": "{{now}}"
-        }
-      }
-    }
+    {"type": "alert", "config": {"level": "critical", "message": "{{.DeviceID}} 压力持续偏高: {{.Value}} MPa", "for": "1m", "resolve_on_recover": true}}
   ]
 }
 ```
 
-### 1.3 设备状态监控
+## 3. 按窗口统计判断
+
+用 5 分钟窗口的平均值和最大值判断，避免单个毛刺触发告警。聚合结果作为告警的输入，各函数的值在标签 `agg_<函数名>` 中，告警的 `condition` 可以直接写表达式。
+
 ```json
 {
-  "id": "device_status_monitor",
-  "name": "设备状态监控",
-  "description": "监控设备连接状态和数据传输",
+  "id": "temperature_window",
+  "name": "温度窗口统计告警",
   "enabled": true,
-  "priority": 90,
+  "conditions": {"field": "key", "operator": "eq", "value": "temperature"},
+  "actions": [
+    {"type": "aggregate", "config": {"window_type": "time", "window": "5m", "functions": ["avg", "max"], "output_key": "{{.Key}}_5m"}},
+    {"type": "alert", "config": {
+      "level": "warning",
+      "message": "{{.DeviceID}} 5 分钟均值 {{.Value}}",
+      "condition": "tags.agg_avg > 35 || tags.agg_max > 45",
+      "resolve_on_recover": true
+    }}
+  ]
+}
+```
+
+条件也可以写成对象：`{"field": "agg_max", "operator": "gt", "value": 45}`（标签字段可以省略 `tags.` 前缀）。
+
+## 4. 数据清洗：范围过滤 + 单位换算
+
+丢弃超出量程的值，再把摄氏度换算成华氏度。转换结果发布到 `transformed.<设备>.temperature_f`。
+
+```json
+{
+  "id": "temperature_clean_convert",
+  "name": "温度清洗与换算",
+  "enabled": true,
+  "conditions": {"field": "key", "operator": "eq", "value": "temperature"},
+  "actions": [
+    {"type": "filter", "config": {"type": "range", "min": -40, "max": 125}},
+    {"type": "transform", "config": {"type": "unit_convert", "parameters": {"from": "C", "to": "F"}, "output_key": "temperature_f", "precision": 1}}
+  ]
+}
+```
+
+## 5. 降采样后只上传统计值
+
+每台设备每 10 个点输出一次平均值、最小值、最大值，发布到 `iot.rules.aggregate.<设备>.<键>_stats`（以及 `_min`、`_max`）。连接器订阅这些主题、不订阅 `iot.data.>`，就只上传统计结果：
+
+```json
+{
+  "id": "humidity_downsample",
+  "name": "湿度降采样",
+  "enabled": true,
+  "conditions": {"field": "key", "operator": "eq", "value": "humidity"},
+  "actions": [
+    {"type": "aggregate", "config": {"window_type": "count", "window_size": 10, "functions": ["avg", "min", "max"], "group_by": ["device_id"], "output_key": "{{.Key}}_stats", "forward": true}}
+  ]
+}
+```
+
+```yaml
+northbound:
+  sinks:
+    - name: cloud_mqtt
+      type: mqtt
+      subscriptions: ["iot.rules.aggregate.>"]   # 不包含 iot.data.>：不上传原始数据
+      config: { ... }
+```
+
+注意 count 窗口是滑动窗口：攒满 10 个点后每来一个点都会输出。需要固定间隔输出时用 `time` 窗口并在连接器侧控制频率。
+
+## 6. 状态码映射为文本
+
+```json
+{
+  "id": "status_text",
+  "name": "状态码转文本",
+  "enabled": true,
   "conditions": {
-    "type": "or",
-    "or": [
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq", 
-        "value": "status"
-      },
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq",
-        "value": "connection"
-      }
+    "and": [
+      {"field": "device_id", "operator": "startswith", "value": "pump_"},
+      {"field": "key", "operator": "eq", "value": "status_code"}
     ]
   },
   "actions": [
-    {
-      "type": "filter",
-      "config": {
-        "type": "deduplication",
-        "window": "1m",
-        "key_fields": ["device_id", "key"]
-      }
-    },
-    {
-      "type": "forward",
-      "config": {
-        "subject": "iot.status.{{.DeviceID}}"
-      }
-    }
+    {"type": "transform", "config": {"type": "lookup", "parameters": {"table": {"0": "停止", "1": "运行", "2": "故障"}, "default": "未知"}, "output_key": "status_text", "output_type": "string"}},
+    {"type": "alert", "config": {"level": "error", "message": "{{.DeviceID}} 状态: {{.Value}}", "condition": {"field": "value", "operator": "eq", "value": "故障"}, "resolve_on_recover": true}}
   ]
 }
 ```
 
-## 2. 聚合分析规则
+## 7. 按设备分组和标签筛选
 
-### 2.1 温度统计分析
+用正则匹配一组设备，并排除测试设备。
+
 ```json
 {
-  "id": "temperature_statistics",
-  "name": "温度统计分析",
-  "description": "计算温度的统计指标",
+  "id": "line_a_vibration",
+  "name": "A 线振动超限",
   "enabled": true,
-  "priority": 70,
   "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "temperature"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "10m",
-        "functions": ["avg", "min", "max", "stddev", "p90", "p95"],
-        "group_by": ["device_id", "location"],
-        "output_key": "temp_stats",
-        "forward": true
-      }
-    }
-  ]
-}
-```
-
-### 2.2 压力趋势分析
-```json
-{
-  "id": "pressure_trend_analysis",
-  "name": "压力趋势分析", 
-  "description": "分析压力变化趋势和异常",
-  "enabled": true,
-  "priority": 75,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "pressure"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "count",
-        "size": 20,
-        "functions": ["avg", "change", "change_rate", "volatility"],
-        "group_by": ["device_id"],
-        "output_key": "pressure_trend"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "info",
-        "message": "设备{{.DeviceID}}压力趋势: 变化率{{.change_rate}}%",
-        "condition": "{{.change_rate}} > 10 OR {{.change_rate}} < -10"
-      }
-    }
-  ]
-}
-```
-
-### 2.3 数据质量监控
-```json
-{
-  "id": "data_quality_monitor",
-  "name": "数据质量监控",
-  "description": "监控数据完整性和质量",
-  "enabled": true,
-  "priority": 60,
-  "conditions": {
-    "type": "simple",
-    "field": "device_id",
-    "operator": "startswith",
-    "value": "sensor_"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "1h",
-        "functions": ["count", "completeness", "null_rate", "outlier_count"],
-        "group_by": ["device_id"],
-        "outlier_threshold": 2.0,
-        "output_key": "data_quality"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "设备{{.DeviceID}}数据质量告警: 完整性{{.completeness}}, 异常值{{.outlier_count}}个",
-        "condition": "{{.completeness}} < 0.9 OR {{.outlier_count}} > 5"
-      }
-    }
-  ]
-}
-```
-
-## 3. 复合数据类型规则
-
-### 3.1 GPS位置跟踪
-```json
-{
-  "id": "gps_location_tracking",
-  "name": "GPS位置跟踪",
-  "description": "跟踪GPS位置变化和移动分析",
-  "enabled": true,
-  "priority": 85,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "location"
-  },
-  "actions": [
-    {
-      "type": "transform",
-      "config": {
-        "field": "value.latitude",
-        "type": "round",
-        "precision": 6,
-        "output_key": "lat_rounded"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "value.longitude", 
-        "type": "round",
-        "precision": 6,
-        "output_key": "lng_rounded"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "info",
-        "message": "设备{{.DeviceID}}位置: ({{.lat_rounded}}, {{.lng_rounded}}), 速度: {{.value.speed}}km/h",
-        "condition": "{{.value.speed}} > 80"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "count",
-        "size": 10,
-        "functions": ["avg", "max", "change"],
-        "group_by": ["device_id"],
-        "output_key": "location_stats"
-      }
-    }
-  ]
-}
-```
-
-### 3.2 3D加速度分析
-```json
-{
-  "id": "accelerometer_analysis",
-  "name": "3D加速度分析",
-  "description": "分析三轴加速度数据和振动模式",
-  "enabled": true,
-  "priority": 80,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "acceleration"
-  },
-  "actions": [
-    {
-      "type": "filter",
-      "config": {
-        "type": "range", 
-        "field": "value.magnitude",
-        "min": 0.1,
-        "max": 100.0,
-        "drop_on_match": false
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "value.magnitude",
-        "type": "round",
-        "precision": 3,
-        "output_key": "magnitude_rounded"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "5m",
-        "functions": ["avg", "max", "stddev", "p95"],
-        "group_by": ["device_id"],
-        "output_key": "accel_stats"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "设备{{.DeviceID}}检测到强烈振动: {{.magnitude_rounded}}m/s²",
-        "condition": "{{.magnitude_rounded}} > 20.0"
-      }
-    }
-  ]
-}
-```
-
-### 3.3 颜色光谱分析
-```json
-{
-  "id": "color_spectrum_analysis",
-  "name": "颜色光谱分析",
-  "description": "分析RGB颜色传感器数据",
-  "enabled": true,
-  "priority": 70,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "color_reading"
-  },
-  "actions": [
-    {
-      "type": "transform",
-      "config": {
-        "field": "value.hsv.hue",
-        "type": "round",
-        "precision": 1,
-        "output_key": "hue_rounded"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "value.brightness",
-        "type": "scale",
-        "factor": 0.01,
-        "output_key": "brightness_percent"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "count",
-        "size": 30,
-        "functions": ["avg", "stddev", "dominant_value"],
-        "group_by": ["device_id"],
-        "output_key": "color_stats"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "info",
-        "message": "设备{{.DeviceID}}颜色变化: 色相{{.hue_rounded}}°, 亮度{{.brightness_percent}}%",
-        "condition": "{{.brightness_percent}} < 10"
-      }
-    }
-  ]
-}
-```
-
-## 4. 性能监控规则
-
-### 4.1 响应时间监控
-```json
-{
-  "id": "response_time_monitor",
-  "name": "响应时间监控",
-  "description": "监控系统响应时间性能",
-  "enabled": true,
-  "priority": 95,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "response_time"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "5m",
-        "functions": ["avg", "p50", "p90", "p95", "p99", "max"],
-        "group_by": ["service", "endpoint"],
-        "output_key": "response_stats"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "critical",
-        "message": "服务{{.service}}响应时间异常: P95={{.p95}}ms, P99={{.p99}}ms",
-        "condition": "{{.p95}} > 1000 OR {{.p99}} > 5000",
-        "throttle": "2m"
-      }
-    }
-  ]
-}
-```
-
-### 4.2 错误率监控
-```json
-{
-  "id": "error_rate_monitor",
-  "name": "错误率监控",
-  "description": "监控系统错误率",
-  "enabled": true,
-  "priority": 100,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "status_code"
-  },
-  "actions": [
-    {
-      "type": "transform",
-      "config": {
-        "field": "value",
-        "type": "expression",
-        "expression": "if value >= 400 then 1 else 0 end",
-        "output_key": "is_error"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "1m",
-        "functions": ["count", "sum"],
-        "group_by": ["service"],
-        "output_key": "error_stats"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "sum",
-        "type": "expression",
-        "expression": "sum / count * 100",
-        "output_key": "error_rate_percent"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "critical",
-        "message": "服务{{.service}}错误率过高: {{.error_rate_percent}}%",
-        "condition": "{{.error_rate_percent}} > 5.0"
-      }
-    }
-  ]
-}
-```
-
-### 4.3 吞吐量监控
-```json
-{
-  "id": "throughput_monitor",
-  "name": "吞吐量监控",
-  "description": "监控系统吞吐量性能",
-  "enabled": true,
-  "priority": 80,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "request_count"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "1m",
-        "functions": ["sum", "count", "avg"],
-        "group_by": ["service"],
-        "output_key": "throughput_stats"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "sum",
-        "type": "expression",
-        "expression": "sum / 60",
-        "output_key": "requests_per_second"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "服务{{.service}}吞吐量: {{.requests_per_second}} req/s",
-        "condition": "{{.requests_per_second}} < 10 OR {{.requests_per_second}} > 1000"
-      }
-    }
-  ]
-}
-```
-
-## 5. 业务逻辑规则
-
-### 5.1 库存管理规则
-```json
-{
-  "id": "inventory_management",
-  "name": "库存管理规则",
-  "description": "监控库存水平和自动补货",
-  "enabled": true,
-  "priority": 90,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "inventory_level"
-  },
-  "actions": [
-    {
-      "type": "filter",
-      "config": {
-        "type": "range",
-        "field": "value",
-        "min": 0,
-        "max": 10000
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "1h",
-        "functions": ["avg", "min", "change_rate"],
-        "group_by": ["warehouse", "product_id"],
-        "output_key": "inventory_stats"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "仓库{{.warehouse}}产品{{.product_id}}库存不足: 当前{{.value}}件",
-        "condition": "{{.value}} < 100",
-        "throttle": "30m"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "critical",
-        "message": "仓库{{.warehouse}}产品{{.product_id}}库存告急: 仅剩{{.value}}件",
-        "condition": "{{.value}} < 20"
-      }
-    }
-  ]
-}
-```
-
-### 5.2 能耗优化规则
-```json
-{
-  "id": "energy_optimization",
-  "name": "能耗优化规则",
-  "description": "监控设备能耗并优化使用",
-  "enabled": true,
-  "priority": 75,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "power_consumption"
-  },
-  "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "15m",
-        "functions": ["avg", "max", "sum", "p90"],
-        "group_by": ["building", "floor", "device_type"],
-        "output_key": "energy_stats"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "field": "sum",
-        "type": "expression",
-        "expression": "sum * 0.12",
-        "output_key": "cost_estimate"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "info",
-        "message": "{{.building}}-{{.floor}}{{.device_type}}设备功耗异常: 平均{{.avg}}W, 峰值{{.max}}W",
-        "condition": "{{.avg}} > 500 OR {{.max}} > 1000"
-      }
-    }
-  ]
-}
-```
-
-### 5.3 安全监控规则
-```json
-{
-  "id": "security_monitoring",
-  "name": "安全监控规则", 
-  "description": "监控安全事件和异常行为",
-  "enabled": true,
-  "priority": 100,
-  "conditions": {
-    "type": "or",
-    "or": [
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq",
-        "value": "login_attempt"
-      },
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq",
-        "value": "access_denied"
-      },
-      {
-        "type": "simple",
-        "field": "key",
-        "operator": "eq",
-        "value": "suspicious_activity"
-      }
+    "and": [
+      {"field": "device_id", "operator": "regex", "value": "^line_a_motor_\\d+$"},
+      {"field": "key", "operator": "eq", "value": "vibration"},
+      {"not": {"field": "device_id", "operator": "contains", "value": "_test"}},
+      {"field": "value", "operator": "gt", "value": 7.1}
     ]
   },
   "actions": [
-    {
-      "type": "filter",
-      "config": {
-        "type": "deduplication",
-        "window": "5m",
-        "key_fields": ["device_id", "user_id", "key"]
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "10m",
-        "functions": ["count", "above_count"],
-        "group_by": ["user_id", "source_ip"],
-        "upper_limit": 5,
-        "output_key": "security_stats"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "critical",
-        "message": "安全告警: 用户{{.user_id}}从{{.source_ip}}异常活动{{.count}}次",
-        "condition": "{{.count}} > 10 OR {{.above_count}} > 3",
-        "channels": ["console", "webhook", "email"]
-      }
-    }
+    {"type": "alert", "config": {"level": "warning", "message": "{{.DeviceID}} 振动 {{.Value}} mm/s", "throttle": "10m"}}
   ]
 }
 ```
 
-## 6. 高级表达式规则
+引用标签（如 `tags.zone`）时注意：数据点没有该标签会导致条件求值失败、规则不执行，只对一定带有该标签的数据这样写。
 
-### 6.1 复杂条件表达式
+## 8. 只在工作时间判断
+
+表达式可以使用 `hour`、`weekday` 等时间变量。
+
 ```json
 {
-  "id": "complex_condition_rule",
-  "name": "复杂条件表达式规则",
-  "description": "使用表达式引擎的复杂条件判断",
+  "id": "office_power_after_hours",
+  "name": "非工作时间用电",
   "enabled": true,
-  "priority": 85,
   "conditions": {
     "type": "expression",
-    "expression": "(temperature > 30 AND humidity < 40) OR (pressure < 950 AND contains(device_id, 'critical'))"
+    "expression": "key == 'power' && value > 2000 && (hour < 8 || hour >= 20)"
   },
   "actions": [
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning", 
-        "message": "设备{{.DeviceID}}环境异常: 温度{{.temperature}}°C, 湿度{{.humidity}}%, 压力{{.pressure}}hPa"
-      }
-    }
+    {"type": "alert", "config": {"level": "info", "message": "{{.DeviceID}} 非工作时间功率 {{.Value}} W", "throttle": "1h"}}
   ]
 }
 ```
 
-### 6.2 数学计算规则
+## 9. 统计异常过滤
+
+偏离最近 30 个点均值 3 倍标准差以上的数据被丢弃，正常数据转发出去。
+
 ```json
 {
-  "id": "mathematical_calculation",
-  "name": "数学计算规则",
-  "description": "使用数学表达式进行数据计算",
+  "id": "flow_anomaly_filter",
+  "name": "流量异常值过滤",
   "enabled": true,
-  "priority": 70,
-  "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "regex",
-    "value": "^(voltage|current)$"
-  },
+  "conditions": {"field": "key", "operator": "eq", "value": "flow"},
   "actions": [
-    {
-      "type": "transform",
-      "config": {
-        "field": "value",
-        "type": "expression",
-        "expression": "if key == 'voltage' then value * 1.1 else value * 0.9 end",
-        "output_key": "calibrated_value"
-      }
-    },
-    {
-      "type": "transform",
-      "config": {
-        "type": "expression",
-        "expression": "voltage * current",
-        "output_key": "power",
-        "require_fields": ["voltage", "current"]
-      }
-    }
+    {"type": "filter", "config": {"type": "statistical_anomaly", "std_threshold": 3, "window_size": 30, "min_samples": 10}},
+    {"type": "forward", "config": {"subject": "iot.clean.flow"}}
   ]
 }
 ```
 
-## 7. 时间序列规则
+## 10. 联动控制：超温开风扇，回落后关闭
 
-### 7.1 时间窗口聚合
+需要在适配器中把 `fan_1/on` 配置为 `writable: true`（见 [Modbus 适配器](modbus_adapter.md#写入反向控制)）。
+
 ```json
 {
-  "id": "time_series_aggregation",
-  "name": "时间序列聚合",
-  "description": "按不同时间窗口进行数据聚合",
+  "id": "fan_control",
+  "name": "温度联动风扇",
   "enabled": true,
-  "priority": 60,
   "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "cpu_usage"
+    "and": [
+      {"field": "device_id", "operator": "eq", "value": "sensor_1"},
+      {"field": "key", "operator": "eq", "value": "temperature"},
+      {"field": "value", "operator": "gt", "value": 80}
+    ]
   },
   "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "1m",
-        "functions": ["avg", "max"],
-        "group_by": ["host"],
-        "output_key": "cpu_1m"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time", 
-        "window": "5m",
-        "functions": ["avg", "p95"],
-        "group_by": ["host"],
-        "output_key": "cpu_5m"
-      }
-    },
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "time",
-        "window": "15m",
-        "functions": ["avg", "change_rate"],
-        "group_by": ["host"],
-        "output_key": "cpu_15m"
-      }
-    }
+    {"type": "write", "config": {"device_id": "fan_1", "key": "on", "value": true, "reset_value": false, "throttle": "30s"}}
   ]
 }
 ```
 
-### 7.2 趋势检测规则
+数据在 80 上下波动时风扇会来回开关。可以把判断改成窗口统计（先 aggregate，再用 `value_expression` 或配合条件写入），或加大 `throttle`。
+
+## 11. 按测量值计算设定值
+
+把室外温度换算成供水温度设定值写入控制器：`供水温度 = 45 - 0.8 × 室外温度`，结果限制在 30~55 之间（写入点的 `min`/`max` 在适配器中配置）。
+
 ```json
 {
-  "id": "trend_detection",
-  "name": "趋势检测规则",
-  "description": "检测数据的长期趋势变化",
+  "id": "supply_temp_reset",
+  "name": "供水温度气候补偿",
   "enabled": true,
-  "priority": 65,
   "conditions": {
-    "type": "simple",
-    "field": "key",
-    "operator": "eq",
-    "value": "memory_usage"
+    "and": [
+      {"field": "device_id", "operator": "eq", "value": "weather_station"},
+      {"field": "key", "operator": "eq", "value": "outdoor_temp"}
+    ]
   },
   "actions": [
-    {
-      "type": "aggregate",
-      "config": {
-        "window_type": "count",
-        "size": 60,
-        "functions": ["change", "change_rate", "volatility"],
-        "group_by": ["host"],
-        "output_key": "memory_trend"
-      }
-    },
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "主机{{.host}}内存使用趋势异常: 变化率{{.change_rate}}%, 波动性{{.volatility}}",
-        "condition": "abs({{.change_rate}}) > 20 OR {{.volatility}} > 10"
-      }
-    }
+    {"type": "transform", "config": {"type": "expression", "parameters": {"expression": "45 - 0.8 * value"}, "output_key": "supply_setpoint", "precision": 1}},
+    {"type": "transform", "config": {"type": "clamp", "min": 30, "max": 55}},
+    {"type": "write", "config": {"device_id": "boiler_1", "key": "supply_setpoint", "value_from_point": true, "throttle": "5m"}}
   ]
 }
 ```
 
-## 8. 规则最佳实践
+`on_change` 默认开启：换算出的设定值不变时不重复写入。
 
-### 8.1 性能优化技巧
-1. **条件排序**: 将高选择性条件放在前面
-2. **聚合窗口**: 根据数据频率合理设置窗口大小
-3. **分组策略**: 避免过度细分的分组
-4. **函数选择**: 优先使用增量算法的函数
+## 12. 转发到专用主题
 
-### 8.2 规则管理建议
-1. **命名规范**: 使用描述性的规则ID和名称
-2. **优先级设置**: 重要规则设置高优先级
-3. **规则分组**: 按业务模块组织规则
-4. **版本控制**: 维护规则的版本历史
+把某类设备的数据转发到单独的 NATS 主题，供连接器或外部系统订阅。
 
-### 8.3 监控和调试
-1. **规则执行统计**: 监控规则执行次数和耗时
-2. **告警频率控制**: 使用throttle避免告警风暴
-3. **数据质量检查**: 定期检查规则输出的数据质量
-4. **性能分析**: 识别高耗时的规则并优化
+```json
+{
+  "id": "forward_energy",
+  "name": "电表数据转发",
+  "enabled": true,
+  "conditions": {"field": "device_id", "operator": "startswith", "value": "meter_"},
+  "actions": [
+    {"type": "forward", "config": {"subject": "iot.energy.meters"}}
+  ]
+}
+```
 
----
-
-这些规则示例展示了IoT Gateway规则引擎的强大能力，可以根据具体业务需求进行调整和扩展。通过合理组合条件、动作和聚合函数，能够实现复杂的物联网数据处理和分析需求。
+`subject` 是固定的主题，不支持模板；不配置时发布到 `iot.rules.forward.<设备>.<键>`，订阅 `iot.rules.forward.>` 即可按设备区分。

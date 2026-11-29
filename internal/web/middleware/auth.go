@@ -18,6 +18,24 @@ type TokenValidator func(token string) error
 // 以前会把 Authorization 头、令牌前缀和全部 claims 打印到标准输出，已移除。
 // validators 用于检查会话状态：JWT 本身是无状态的，不检查会话时登出或修改密码后旧令牌在过期前仍然有效。
 func JWTMiddleware(secretKey string, validators ...TokenValidator) gin.HandlerFunc {
+	return jwtMiddleware(secretKey, func(token string) (*models.User, error) {
+		for _, check := range validators {
+			if check != nil {
+				if err := check(token); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return nil, nil
+	})
+}
+
+// JWTSessionMiddleware 使用有效会话关联的当前用户角色，而不是签发时的角色。
+func JWTSessionMiddleware(secretKey string, lookup func(string) (*models.User, error)) gin.HandlerFunc {
+	return jwtMiddleware(secretKey, lookup)
+}
+
+func jwtMiddleware(secretKey string, lookup func(string) (*models.User, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var token string
 
@@ -43,29 +61,22 @@ func JWTMiddleware(secretKey string, validators ...TokenValidator) gin.HandlerFu
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "无效的认证令牌"})
 			return
 		}
-		for _, v := range validators {
-			if v == nil {
-				continue
-			}
-			if err := v(token); err != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "会话已失效，请重新登录"})
-				return
-			}
+		user, err := lookup(token)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "会话已失效，请重新登录"})
+			return
 		}
-
-		c.Set("user_id", claims["user_id"])
-		c.Set("username", claims["username"])
-		c.Set("role", claims["role"])
-
-		userID := 0
-		if uid, ok := claims["user_id"].(float64); ok {
-			userID = int(uid)
+		userID, _ := claims["user_id"].(float64)
+		if user == nil {
+			user = &models.User{BaseModel: models.BaseModel{ID: int(userID)},
+				Username: fmt.Sprintf("%v", claims["username"]), Role: fmt.Sprintf("%v", claims["role"])}
+		} else if user.ID != int(userID) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "会话用户与令牌不匹配"})
+			return
 		}
-		user := &models.User{
-			BaseModel: models.BaseModel{ID: userID},
-			Username:  fmt.Sprintf("%v", claims["username"]),
-			Role:      fmt.Sprintf("%v", claims["role"]),
-		}
+		c.Set("user_id", user.ID)
+		c.Set("username", user.Username)
+		c.Set("role", user.Role)
 		c.Set("user", user)
 
 		c.Next()

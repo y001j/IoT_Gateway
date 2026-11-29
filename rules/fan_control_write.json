@@ -1,0 +1,28 @@
+{
+  "id": "fan_control_write",
+  "name": "温度联动风扇（示例）",
+  "description": "sensor_1 的温度超过 80 时打开 fan_1，回落后关闭。需要在适配器中把 fan_1/on 配置为 writable",
+  "enabled": false,
+  "priority": 100,
+  "version": 1,
+  "conditions": {
+    "type": "and",
+    "and": [
+      { "field": "device_id", "operator": "eq", "value": "sensor_1" },
+      { "field": "key", "operator": "eq", "value": "temperature" },
+      { "field": "value", "operator": "gt", "value": 80 }
+    ]
+  },
+  "actions": [
+    {
+      "type": "write",
+      "config": {
+        "device_id": "fan_1",
+        "key": "on",
+        "value": true,
+        "reset_value": false,
+        "throttle": "30s"
+      }
+    }
+  ]
+}

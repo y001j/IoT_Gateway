@@ -1,6 +1,8 @@
 import api from './api';
 import type {
   Plugin,
+  BuiltinPluginTypes,
+  PluginInstanceCreateRequest,
   PluginListRequest,
   PluginListResponse,
   PluginConfigValidationResponse,
@@ -12,6 +14,16 @@ import type {
 } from '../types/plugin';
 
 export const pluginService = {
+  async getBuiltinPluginTypes(): Promise<BuiltinPluginTypes> {
+    const response = await api.get('/plugin-types');
+    return response.data.data;
+  },
+
+  async createInstance(request: PluginInstanceCreateRequest): Promise<Plugin> {
+    const response = await api.post('/plugins', request);
+    return response.data.data;
+  },
+
   // 获取插件列表
   async getPlugins(params: PluginListRequest): Promise<PluginListResponse> {
     const response = await api.get('/plugins', { params });

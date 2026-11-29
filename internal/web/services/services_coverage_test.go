@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/viper"
 	_ "github.com/y001j/iot-gateway/internal/northbound/console" // 注册 console 连接器
 	"github.com/y001j/iot-gateway/internal/plugin"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock" // 注册 mock 适配器
+
 	"github.com/y001j/iot-gateway/internal/testutil"
 	"github.com/y001j/iot-gateway/internal/web/models"
 )
@@ -27,9 +27,9 @@ func TestAdapterMonitoringByInstance(t *testing.T) {
 	_, nc := testutil.StartNATS(t)
 	v := viper.New()
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "mock1", "type": "mock",
-		"config": map[string]interface{}{"name": "mock1", "type": "mock", "interval": "20ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "min_value": 1.0, "max_value": 2.0}}},
+		"name": "mock1", "type": "test_source",
+		"config": map[string]interface{}{"name": "mock1", "type": "test_source", "interval": "20ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "value": 1.5}}},
 	}})
 	v.Set("northbound.sinks", []interface{}{map[string]interface{}{"name": "console1", "type": "console", "params": map[string]interface{}{}}})
 	pm := plugin.NewManager(t.TempDir(), nc, v)
@@ -44,12 +44,11 @@ func TestAdapterMonitoringByInstance(t *testing.T) {
 	s := NewAdapterMonitoringService(pm, nc)
 	defer s.Stop()
 	time.Sleep(100 * time.Millisecond) // 让适配器产生数据
-	s.collectMetrics()
 	adapters, sinks, overview, err := s.GetAdapterStatus()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(adapters) != 1 || adapters[0].Name != "mock1" || adapters[0].Type != "mock" || adapters[0].Status != "running" || adapters[0].Health != "healthy" {
+	if len(adapters) != 1 || adapters[0].Name != "mock1" || adapters[0].Type != "test_source" || adapters[0].Status != "running" || adapters[0].Health != "healthy" {
 		t.Fatalf("adapters = %+v", adapters)
 	}
 	if adapters[0].DataPointsCount == 0 {
@@ -62,27 +61,42 @@ func TestAdapterMonitoringByInstance(t *testing.T) {
 		t.Fatalf("overview = %+v", overview)
 	}
 
-	// 停止后标记为已停止
+	if adapters[0].StartTime == nil || adapters[0].LastDataTime == nil {
+		t.Fatalf("应有启动时间和最后数据时间: %+v", adapters[0])
+	}
+
+	// 诊断结果来自实例的实际状态
+	d, ok := s.Diagnose("mock1")
+	checks := map[string]string{}
+	for _, c := range d.HealthChecks {
+		checks[c.CheckName] = c.Status
+	}
+	if !ok || checks["运行状态"] != "pass" || checks["数据采集"] != "pass" || checks["错误记录"] != "pass" || len(d.Recommendations) != 0 {
+		t.Fatalf("运行中的诊断 = %+v", d)
+	}
+	if _, ok := s.Diagnose("nope"); ok {
+		t.Fatal("不存在的实例不应有诊断结果")
+	}
+
+	if _, ok := s.Diagnose("console1"); ok {
+		t.Fatal("适配器诊断不应匹配连接器")
+	}
+	if err := s.RestartAdapter("console1"); err == nil {
+		t.Fatal("适配器重启接口不应操作连接器")
+	}
+
+	// 停止后仍然列出，健康状态和诊断反映未运行
 	if err := pm.StopPlugin("mock1"); err != nil {
 		t.Fatal(err)
 	}
-	s.collectMetrics()
 	adapters, _, overview, _ = s.GetAdapterStatus()
-	if adapters[0].Status != "stopped" || adapters[0].Health != "stopped" || overview.RunningAdapters != 0 {
-		t.Fatalf("停止后状态 = %+v %+v", adapters[0], overview)
+	if len(adapters) != 1 || adapters[0].Status != "stopped" || adapters[0].Health != "unhealthy" ||
+		adapters[0].ConnectionUptime != 0 || overview.RunningAdapters != 0 || overview.SystemHealth != "degraded" {
+		t.Fatalf("停止后状态 = %+v %+v", adapters, overview)
 	}
-
-	if got := s.calculateAverageResponseTime([]float64{1, 2, 3}); got != 2 {
-		t.Fatalf("平均响应时间 = %v", got)
-	}
-	if s.calculateAverageResponseTime(nil) != 0 {
-		t.Fatal("空列表应为 0")
-	}
-	// 非扩展接口的适配器/连接器只给出基础健康状态
-	m := &AdapterRuntimeMetrics{}
-	s.updateAdapterDetailedMetrics(struct{}{}, m)
-	if m.Health != "" {
-		t.Fatal("未知类型不应修改健康状态")
+	d, _ = s.Diagnose("mock1")
+	if last := d.HealthChecks[len(d.HealthChecks)-1]; last.CheckName != "运行状态" || last.Status != "fail" || len(d.Recommendations) == 0 {
+		t.Fatalf("停止后的诊断 = %+v", d)
 	}
 }
 

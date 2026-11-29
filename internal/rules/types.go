@@ -138,6 +138,10 @@ type Alert struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 	Timestamp time.Time         `json:"timestamp"`
 	Throttle  time.Duration     `json:"throttle,omitempty"`
+	// Status 为 resolved 表示告警已恢复（发布到 AlertResolvedSubject，ID 为触发时的告警 ID）
+	Status string `json:"status,omitempty"`
+	// NotificationChannels 告警动作 notify 配置的 Web 通知渠道（ID 或名称），由 Web 告警服务发送
+	NotificationChannels []string `json:"notification_channels,omitempty"`
 }
 
 // AggregateResult 聚合结果
@@ -395,6 +399,18 @@ func compareValues(a, b interface{}) int {
 	return 0
 }
 
+// maybeNumeric 字符串是否可能被 strconv.ParseFloat 解析（首字符为数字、符号、小数点或 inf/nan 的首字母）
+func maybeNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	switch c := s[0]; {
+	case c >= '0' && c <= '9', c == '+', c == '-', c == '.', c == 'i', c == 'I', c == 'n', c == 'N':
+		return true
+	}
+	return false
+}
+
 // toFloat64Enhanced 增强版数值转换，支持IEEE 754特殊值
 func toFloat64Enhanced(v interface{}) (float64, bool, string) {
 	// 返回值：数值，是否有效，特殊标记
@@ -433,6 +449,10 @@ func toFloat64Enhanced(v interface{}) (float64, bool, string) {
 	case int64:
 		return float64(val), true, ""
 	case string:
+		// 明显不是数字的字符串直接返回，避免 ParseFloat 失败时分配错误对象（例如 key == "temperature"）
+		if !maybeNumeric(val) {
+			return 0, false, ""
+		}
 		f, err := strconv.ParseFloat(val, 64)
 		if err != nil {
 			return 0, false, ""
