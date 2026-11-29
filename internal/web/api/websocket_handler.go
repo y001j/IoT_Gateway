@@ -477,7 +477,7 @@ func (h *WebSocketHandler) sendToClient(clientID string, messageType string, dat
 // sendWelcomeMessage sends welcome message to newly connected client
 func (h *WebSocketHandler) sendWelcomeMessage(client *WebSocketClient) {
 	welcomeData := map[string]interface{}{
-		"message":     "欢迎连接到IoT网关实时数据服务",
+		"message":     "欢迎连接到麦恩数驿实时数据服务",
 		"client_id":   client.ID,
 		"username":    client.Username,
 		"server_time": time.Now(),

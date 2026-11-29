@@ -12,7 +12,7 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f0fdf4;
+  background-color: #F5F8FF;
 }
 
 code {
@@ -41,12 +41,12 @@ code {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #bbf7d0;
+  background: #C7D8F5;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #16a34a;
+  background: #0066FF;
 }
 
 /* Ant Design 主题定制 - 移除默认深蓝背景 */

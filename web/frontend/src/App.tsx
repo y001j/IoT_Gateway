@@ -105,41 +105,41 @@ function App() {
       theme={{
         algorithm: theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#16a34a', // 绿色主色调
+          colorPrimary: '#0066FF', // 品牌主色
           colorSuccess: '#16a34a',
-          colorInfo: '#16a34a',
-          colorLink: '#16a34a',
+          colorInfo: '#0066FF',
+          colorLink: '#0066FF',
           borderRadius: 6,
         },
         components: {
           Button: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-            colorPrimaryActive: '#166534',
+            colorPrimary: '#0066FF',
+            colorPrimaryHover: '#0058DB',
+            colorPrimaryActive: '#004BBD',
           },
           Menu: {
-            colorPrimary: '#16a34a',
-            colorPrimaryBorder: '#16a34a',
-            colorPrimaryHover: '#15803d',
+            colorPrimary: '#0066FF',
+            colorPrimaryBorder: '#0066FF',
+            colorPrimaryHover: '#0058DB',
           },
           Tabs: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
-            colorPrimaryActive: '#166534',
+            colorPrimary: '#0066FF',
+            colorPrimaryHover: '#0058DB',
+            colorPrimaryActive: '#004BBD',
           },
           Select: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
+            colorPrimary: '#0066FF',
+            colorPrimaryHover: '#0058DB',
           },
           Input: {
-            colorPrimary: '#16a34a',
-            colorPrimaryHover: '#15803d',
+            colorPrimary: '#0066FF',
+            colorPrimaryHover: '#0058DB',
           },
           Switch: {
-            colorPrimary: '#16a34a',
+            colorPrimary: '#0066FF',
           },
           Progress: {
-            colorPrimary: '#16a34a',
+            colorPrimary: '#0066FF',
           },
         }
       }}

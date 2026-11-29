@@ -165,7 +165,7 @@ const Login: React.FC = () => {
         return (
           <Alert
             message="后端服务不可用"
-            description="请确认IoT Gateway服务已启动，并运行在端口8081上。"
+            description="请确认麦恩数驿网关服务已启动，并运行在端口8081上。"
             type="error"
             showIcon
             icon={<ExclamationCircleOutlined />}
@@ -186,7 +186,7 @@ const Login: React.FC = () => {
       justifyContent: 'center', 
       alignItems: 'center', 
       minHeight: '100vh', 
-      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+      background: 'linear-gradient(135deg, #081A3A 0%, #0066FF 100%)',
       padding: '20px'
     }}>
       <Card style={{ 
@@ -196,10 +196,11 @@ const Login: React.FC = () => {
       }}>
         {/* 标题 */}
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <Title level={2} style={{ color: '#1890ff', marginBottom: 8 }}>
-            IoT Gateway
+          <img src="/logo-mark.svg" alt="" width={72} height={72} />
+          <Title level={2} style={{ color: '#0066FF', marginTop: 12, marginBottom: 8 }}>
+            麦恩数驿
           </Title>
-          <Text type="secondary">物联网网关管理系统</Text>
+          <Text type="secondary">Maien Relay · 物联网数据网关管理系统</Text>
         </div>
 
         {/* 后端状态 */}

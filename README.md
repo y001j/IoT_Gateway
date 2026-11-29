@@ -1,8 +1,8 @@
-# IoT Gateway - 物联网数据网关
+# 麦恩数驿 (Maien Relay) - 物联网数据网关
 
 <div align="center">
 
-![IoT Gateway Logo](web/frontend/public/logo.svg)
+![麦恩数驿 Logo](web/frontend/public/logo.svg)
 
 **基于 NATS 的物联网数据采集、处理和转发网关，带 Web 管理界面**
 
@@ -19,7 +19,7 @@
 
 ## 项目简介
 
-**麦恩 IoT Gateway** 是用 Go 编写的边缘数据网关：从 Modbus、MQTT、HTTP 等设备采集数据，经规则引擎过滤、转换、聚合、告警或联动控制后，写入 InfluxDB、Redis、MQTT 等目标系统。内部以 NATS（默认内嵌，含 JetStream）为消息总线，单个二进制即可运行，支持交叉编译到 ARM 设备。
+**麦恩数驿**（Maien Relay）是用 Go 编写的边缘数据网关：从 Modbus、MQTT、HTTP 等设备采集数据，经规则引擎过滤、转换、聚合、告警或联动控制后，写入 InfluxDB、Redis、MQTT 等目标系统。内部以 NATS（默认内嵌，含 JetStream）为消息总线，单个二进制即可运行，支持交叉编译到 ARM 设备。
 
 ## 功能
 

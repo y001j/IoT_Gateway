@@ -103,9 +103,9 @@ const MainLayout: React.FC = () => {
         onCollapse={setCollapsed}
         width={180}
         style={{
-          background: '#0f3820 !important',
-          backgroundColor: '#0f3820 !important',
-          boxShadow: '4px 0 20px rgba(20, 83, 45, 0.5)',
+          background: '#081A3A !important',
+          backgroundColor: '#081A3A !important',
+          boxShadow: '4px 0 20px rgba(8, 26, 58, 0.5)',
           position: 'relative',
           overflow: 'hidden'
         }}
@@ -116,9 +116,10 @@ const MainLayout: React.FC = () => {
           style={{ 
             height: collapsed ? '40px' : '50px',
             margin: collapsed ? '12px 16px' : '12px 10px',
-            padding: collapsed ? '8px' : '8px',
+            padding: collapsed ? '4px' : '8px',
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: 'row',
+            gap: '10px',
             alignItems: 'center',
             justifyContent: 'center',
             background: 'rgba(255, 255, 255, 0.1)',
@@ -130,18 +131,18 @@ const MainLayout: React.FC = () => {
             zIndex: 1
           }} 
         >
-          {/* 麦恩官方标志 */}
           <img
-            src="/logo.png"
-            alt="Maien IoT Gateway Logo"
-            width={collapsed ? 78 : 108}
-            height={collapsed ? 78 : 108}
-            style={{
-              flexShrink: 0,
-              objectFit: 'contain',
-              filter: 'brightness(1.1) contrast(1.2) drop-shadow(0 2px 4px rgba(0,0,0,0.3))' // 适配红色侧边栏
-            }}
+            src="/logo-mark.svg"
+            alt={collapsed ? '麦恩数驿' : ''}
+            width={32}
+            height={32}
+            style={{ flexShrink: 0 }}
           />
+          {!collapsed && (
+            <span style={{ color: '#fff', fontSize: '16px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              麦恩数驿
+            </span>
+          )}
           
         </div>
         <Menu 
@@ -176,7 +177,7 @@ const MainLayout: React.FC = () => {
           }
           
           .custom-sidebar-menu .ant-menu-item-selected {
-            background: rgba(255, 255, 255, 0.25) !important;
+            background: #0066FF !important;
             border-radius: 6px !important;
             transform: translateX(4px) !important;
           }
@@ -186,7 +187,7 @@ const MainLayout: React.FC = () => {
           }
           
           .custom-sidebar-menu .ant-menu-item .anticon {
-            color: #bbf7d0 !important;
+            color: #A9B9DA !important;
           }
           
           .custom-sidebar-menu .ant-menu-item-selected .anticon {
@@ -224,10 +225,10 @@ const MainLayout: React.FC = () => {
           }
           
           .modern-top-menu .ant-menu-item:hover {
-            background: linear-gradient(135deg, rgba(22, 163, 74, 0.08) 0%, rgba(187, 247, 208, 0.12) 100%) !important;
+            background: linear-gradient(135deg, rgba(0, 102, 255, 0.08) 0%, rgba(199, 216, 245, 0.12) 100%) !important;
             border-radius: 8px !important;
             transform: translateY(-1px) !important;
-            box-shadow: 0 4px 12px rgba(22, 163, 74, 0.15) !important;
+            box-shadow: 0 4px 12px rgba(0, 102, 255, 0.15) !important;
           }
           
           .modern-top-menu .ant-menu-item .anticon {
@@ -236,7 +237,7 @@ const MainLayout: React.FC = () => {
           }
           
           .modern-top-menu .ant-menu-item:hover .anticon {
-            color: #16a34a !important;
+            color: #0066FF !important;
           }
           
           /* 滚动条美化 */
@@ -352,8 +353,8 @@ const MainLayout: React.FC = () => {
           /* 强制覆盖 Ant Design 默认 Sider 背景 */
           .ant-layout-sider,
           .ant-layout-sider-dark {
-            background: #0f3820 !important;
-            backgroundColor: #0f3820 !important;
+            background: #081A3A !important;
+            backgroundColor: #081A3A !important;
           }
           
           .ant-menu-dark,
@@ -378,7 +379,7 @@ const MainLayout: React.FC = () => {
         />
       </Sider>
       <Layout className="site-layout" style={{ 
-        background: 'linear-gradient(135deg, #f0fdf4 0%, #bbf7d0 30%, #f1f5f9 70%, #e2e8f0 100%)',
+        background: 'linear-gradient(135deg, #F5F8FF 0%, #C7D8F5 30%, #f1f5f9 70%, #e2e8f0 100%)',
         position: 'relative',
         overflow: 'hidden'
       }}>
@@ -390,10 +391,10 @@ const MainLayout: React.FC = () => {
           right: 0,
           bottom: 0,
           background: `
-            radial-gradient(circle at 85% 15%, rgba(22, 163, 74, 0.06) 0%, transparent 40%),
-            radial-gradient(circle at 15% 85%, rgba(21, 128, 61, 0.04) 0%, transparent 40%),
-            radial-gradient(circle at 60% 40%, rgba(20, 83, 45, 0.03) 0%, transparent 30%),
-            radial-gradient(circle at 30% 70%, rgba(187, 247, 208, 0.05) 0%, transparent 35%)
+            radial-gradient(circle at 85% 15%, rgba(0, 102, 255, 0.06) 0%, transparent 40%),
+            radial-gradient(circle at 15% 85%, rgba(0, 88, 219, 0.04) 0%, transparent 40%),
+            radial-gradient(circle at 60% 40%, rgba(8, 26, 58, 0.03) 0%, transparent 30%),
+            radial-gradient(circle at 30% 70%, rgba(199, 216, 245, 0.05) 0%, transparent 35%)
           `,
           pointerEvents: 'none',
           zIndex: 0
@@ -403,7 +404,7 @@ const MainLayout: React.FC = () => {
           className="site-layout-background" 
           style={{ 
             padding: '0 24px', 
-            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(240, 253, 244, 0.9) 30%, rgba(248, 250, 252, 0.8) 100%)',
+            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(245, 248, 255, 0.9) 30%, rgba(248, 250, 252, 0.8) 100%)',
             backdropFilter: 'blur(12px)',
             display: 'flex', 
             justifyContent: 'space-between', 
@@ -426,13 +427,13 @@ const MainLayout: React.FC = () => {
                 fontWeight: '500', 
                 color: '#333'
               }}>
-                Maien IoT Gateway
+                麦恩数驿
               </span>
               <span style={{ 
                 fontSize: '11px', 
                 color: '#999'
               }}>
-                麦恩物联网管理平台
+                Maien Relay · 物联网数据网关
               </span>
             </div>
           </div>
@@ -462,7 +463,7 @@ const MainLayout: React.FC = () => {
             style={{ 
               padding: '16px 20px', 
               height: 'calc(100vh - 88px)', 
-              background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(240, 253, 244, 0.9) 40%, rgba(248, 250, 252, 0.88) 100%)',
+              background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(245, 248, 255, 0.9) 40%, rgba(248, 250, 252, 0.88) 100%)',
               backdropFilter: 'blur(16px)',
               borderRadius: '12px',
               boxShadow: `
@@ -485,9 +486,9 @@ const MainLayout: React.FC = () => {
               right: 0,
               bottom: 0,
               background: `
-                radial-gradient(circle at 90% 10%, rgba(22, 163, 74, 0.02) 0%, transparent 30%),
-                radial-gradient(circle at 10% 90%, rgba(21, 128, 61, 0.015) 0%, transparent 30%),
-                radial-gradient(circle at 50% 50%, rgba(187, 247, 208, 0.025) 0%, transparent 25%)
+                radial-gradient(circle at 90% 10%, rgba(0, 102, 255, 0.02) 0%, transparent 30%),
+                radial-gradient(circle at 10% 90%, rgba(0, 88, 219, 0.015) 0%, transparent 30%),
+                radial-gradient(circle at 50% 50%, rgba(199, 216, 245, 0.025) 0%, transparent 25%)
               `,
               pointerEvents: 'none',
               zIndex: 0

@@ -1,8 +1,8 @@
-# IoT Gateway
+# Maien Relay (麦恩数驿)
 
 <div align="center">
 
-![IoT Gateway Logo](web/frontend/public/logo.svg)
+![Maien Relay Logo](web/frontend/public/logo.svg)
 
 **An IoT data gateway built on NATS for collecting, processing and forwarding device data, with a web console**
 
@@ -18,7 +18,7 @@
 
 ## Overview
 
-IoT Gateway is an edge data gateway written in Go. It collects data from Modbus, MQTT, HTTP and other sources, processes it with a rule engine (filter, transform, aggregate, alert, control devices), and writes the results to InfluxDB, Redis, MQTT and other targets. NATS (embedded by default, with JetStream) is used as the internal message bus, so the gateway runs as a single binary and can be cross-compiled for ARM devices.
+Maien Relay is an edge data gateway written in Go. It collects data from Modbus, MQTT, HTTP and other sources, processes it with a rule engine (filter, transform, aggregate, alert, control devices), and writes the results to InfluxDB, Redis, MQTT and other targets. NATS (embedded by default, with JetStream) is used as the internal message bus, so the gateway runs as a single binary and can be cross-compiled for ARM devices.
 
 The detailed documentation under `docs/` is written in Chinese.
 

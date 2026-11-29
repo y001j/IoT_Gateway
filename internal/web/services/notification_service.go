@@ -282,7 +282,7 @@ func (s *notificationService) sendSlackNotification(channel *models.Notification
 					{"title": "状态", "value": alert.Status, "short": true},
 					{"title": "时间", "value": alert.CreatedAt.Format("2006-01-02 15:04:05"), "short": true},
 				},
-				"footer": "IoT Gateway Alert System",
+				"footer": "Maien Relay Alert System",
 				"ts":     alert.CreatedAt.Unix(),
 			},
 		},
@@ -410,7 +410,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>IoT Gateway 告警通知</title>
+    <title>麦恩数驿 告警通知</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 20px; }
         .alert-header { background-color: %s; color: white; padding: 15px; border-radius: 5px; }
@@ -423,7 +423,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
 </head>
 <body>
     <div class="alert-header">
-        <h2>IoT Gateway 告警通知</h2>
+        <h2>麦恩数驿 告警通知</h2>
         <h3>%s</h3>
     </div>
     <div class="alert-body">
@@ -453,7 +453,7 @@ func (s *notificationService) buildEmailBody(alert *models.Alert) string {
         </div>
     </div>
     <div class="footer">
-        <p>此邮件由 IoT Gateway 告警系统自动发送，请勿回复。</p>
+        <p>此邮件由麦恩数驿告警系统自动发送，请勿回复。</p>
     </div>
 </body>
 </html>`,
