@@ -311,7 +311,7 @@ func (h *WriteActionHandler) enqueue(start time.Time, point model.Point, rule *R
 	hf := fnv.New32a()
 	_, _ = hf.Write([]byte(spec.adapter + "\x1f" + deviceID + "\x1f" + key))
 	select {
-	case h.queues[hf.Sum32()%uint32(len(h.queues))] <- job:
+	case h.queues[hf.Sum32()%uint32(len(h.queues))] <- job: // #nosec G115 -- 队列数固定为 writeWorkers，不会溢出
 		h.queued.Add(1)
 	default:
 		h.dropped.Add(1)
