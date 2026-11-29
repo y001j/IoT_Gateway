@@ -1019,6 +1019,16 @@ MQTT代理: ${config.broker || 'N/A'}
 文件路径: ${config.path || 'N/A'}
 批处理大小: ${config.batch_size || 'N/A'}
 超时时间: ${config.timeout || 'N/A'}`;
+
+      case 'write': {
+        const value = config.value_from_point ? '触发数据点的值'
+          : config.value_expression ? `表达式 ${config.value_expression}` : JSON.stringify(config.value);
+        return `目标: ${config.device_id || 'N/A'} / ${config.key || 'N/A'}
+写入值: ${value}
+恢复值: ${config.reset_value !== undefined ? JSON.stringify(config.reset_value) : '不写入'}
+仅值变化时写入: ${config.on_change === false ? '否' : '是'}
+最小写入间隔: ${config.throttle || '不限制'}`;
+      }
       
       default:
         return JSON.stringify(config, null, 2);

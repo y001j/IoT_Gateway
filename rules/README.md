@@ -1,121 +1,73 @@
-# IoT Gateway 规则配置示例
+# 规则目录
 
-本文件夹包含了IoT网关规则引擎的示例配置文件，展示了不同类型规则的使用方法。
+`rule_engine.rules_dir`（默认 `./rules`，包括子目录）下的 JSON 文件都会被规则引擎加载，修改后自动热加载。这里的文件同时是**示例**和**测试数据**：
 
-## 📁 文件说明
+- `go test ./internal/rules/...` 会用规则引擎的校验检查这里的所有规则（`TestRepoRuleFilesAreValid`、`TestRepoRulesPassActionValidation`），校验失败的规则在加载时会被跳过。
+- 默认启用的规则会处理 `config.yaml` 中模拟器（mock、composite_mock）产生的数据。
+- `enabled: false` 的规则需要对应的设备或配置才有意义，按需打开。
 
-### 01_temperature_alert_example.json
-**温度报警示例**
-- **功能**: 当温度超过40°C时触发报警
-- **特性**: 使用表达式条件，多通道报警（console + websocket）
-- **技术**: 表达式引擎、多通道报警、数据转换
-- **适用场景**: 环境监控、设备过热保护
+规则的写法见 [docs/rule_engine.md](../docs/rule_engine.md)，更多场景示例见 [docs/rule_examples.md](../docs/rule_examples.md)。
 
-### 02_humidity_aggregation_example.json  
-**湿度聚合示例**
-- **功能**: 对湿度数据进行10点平均值聚合
-- **特性**: 计数窗口聚合，实时统计
-- **技术**: 聚合引擎、滑动窗口、统计函数
-- **适用场景**: 数据平滑、趋势分析
+## 文件说明
 
-### 03_pressure_filter_example.json
-**压力过滤示例** 
-- **功能**: 过滤压力数据范围，数据变换处理
-- **特性**: 范围过滤 + 数据转换组合
-- **技术**: 过滤器、数据转换、标签添加
-- **适用场景**: 数据质量控制、数据预处理
+### 告警
 
-### 04_temperature_aggregation_example.json
-**温度聚合示例**
-- **功能**: 温度数据10点移动平均
-- **特性**: 时间窗口聚合，多种统计函数
-- **技术**: 聚合管理器、统计计算
-- **适用场景**: 数据降噪、趋势监控
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `temperature_alert.json` | 启用 | 温度超过 40 时告警 |
+| `temperature_window_alert.json` | 关闭 | 5 分钟内最高温度超过 40 时告警，回落后自动解决（aggregate → alert，告警 `condition` 判断 `agg_max`，`resolve_on_recover`） |
+| `humidity_test_always_match.json` | 关闭 | 匹配所有湿度数据的测试告警（没有节流，打开后告警量很大） |
 
-### 05_enhanced_filters_example.json ⭐ **新功能**
-**增强过滤器示例**
-- **功能**: 展示新增的质量过滤器功能
-- **特性**: 基于设备质量码的数据过滤
-- **技术**: 质量过滤器、工业协议支持
-- **适用场景**: 工业设备数据质量保证
+### 过滤
 
-### 06_alert_examples.json
-**报警配置示例**
-- **功能**: 各种报警配置的示例集合
-- **特性**: 不同报警级别、多种触发条件
-- **技术**: 报警引擎、消息模板
-- **适用场景**: 系统监控、故障通知
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `pressure_range_check.json` | 启用 | 压力范围过滤 + 转换 |
+| `network_quality_filter.json` | 启用 | 按网络延迟过滤 |
+| `vibration_anomaly_filter.json` | 启用 | 振动数据统计异常（Z-score）过滤 |
+| `temperature_filter_test.json` | 关闭 | 范围、去重、速率限制三个过滤器串联 |
 
-### 07_transform_examples.json  
-**数据转换示例**
-- **功能**: 数据转换的各种用法示例
-- **特性**: 数值转换、单位换算、字段映射
-- **技术**: 转换引擎、表达式计算
-- **适用场景**: 数据标准化、格式转换
+### 转换
 
-## 🚀 使用方法
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `temperature_unit_conversion.json` | 启用 | 摄氏度转华氏度 |
+| `lookup_mapping_example.json` | 启用 | 查找表：状态码映射为文本 |
+| `network_performance_index.json` | 启用 | 表达式计算网络性能指数 |
+| `vibration_energy_calculation.json` | 启用 | 按振动幅度和转速计算能量 |
+| `device_id_pattern_validation.json`、`mac_address_validation.json`、`version_string_parsing.json`、`log_pattern_extraction.json` | 启用 | 正则条件 + 转换 + 告警 |
+| `complex_regex_test.json` | 关闭 | 复杂正则测试 |
+| `advanced_condition_testing.json` | 关闭 | 嵌套条件和表达式测试 |
 
-### 1. 单独使用规则文件
-将任何一个 `.json` 文件复制到规则引擎监控的目录，系统会自动加载。
+### 聚合
 
-### 2. 组合使用多个规则  
-可以同时启用多个规则文件，系统按优先级执行。
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `humidity_monitor.json` | 启用 | 湿度聚合统计 |
+| `vibration_performance_monitor.json` | 启用 | 振动性能指标聚合 |
+| `vector_statistics_rule.json` | 启用 | 向量 → 模长转换 → 聚合 |
+| `array_analysis_rule.json` | 启用 | 数组过滤 → 聚合 |
+| `network_latency_trend_analysis.json` | 关闭 | 网络延迟趋势 |
 
-### 3. 自定义修改
-基于示例文件修改参数，创建适合你的业务场景的规则。
+### 复合数据（GPS、向量、颜色、数组）
 
-## ⚙️ 配置参数说明
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `gps_location_transform.json`、`gps_location_transform_inline.json`、`gps_distance_calculation.json`、`location_analysis_rule.json` | 启用 | GPS 字段访问、距离计算、转发 |
+| `vector3d_magnitude_analysis.json` | 启用 | 3D 向量模长 |
+| `color_analysis_rule.json` | 启用 | 颜色数据转换 + 聚合 |
+| `composite_data_monitor.json` | 启用 | 所有复合类型的综合监控 |
+| `color_data_test.json`、`vector_expression.json`、`test_generic_expression.json` | 关闭 | 复合数据表达式函数测试 |
+| `composite/01_*.json` ~ `composite/08_*.json` | 部分启用 | 复合数据分类测试：GPS、向量模长、GPS 距离、向量表达式、颜色、通用向量、数组、综合动作 |
 
-### 通用字段
-```json
-{
-  "id": "规则唯一标识",
-  "name": "规则显示名称", 
-  "description": "规则功能描述",
-  "enabled": true,              // 是否启用
-  "priority": 100,              // 优先级（数值越大越优先）
-  "conditions": { },            // 触发条件
-  "actions": [ ]                // 执行动作
-}
-```
+### 设备控制
 
-### 条件类型
-- **simple**: 简单条件比较
-- **expression**: 表达式条件
-- **and/or**: 逻辑组合条件
+| 文件 | 默认 | 说明 |
+|---|---|---|
+| `fan_control_write.json` | 关闭 | 温度超过 80 打开风扇、回落后关闭（`write` 动作 + `reset_value`），需要在适配器中把目标点配置为 `writable` |
 
-### 动作类型
-- **alert**: 发送报警
-- **transform**: 数据转换
-- **filter**: 数据过滤  
-- **aggregate**: 数据聚合
-- **forward**: 数据转发
+## 调试
 
-## 🔧 调试和测试
-
-1. **查看日志**: 规则执行情况会记录在系统日志中
-2. **Web界面**: 通过Web UI查看规则执行状态和统计
-3. **逐步测试**: 先启用简单规则，再组合复杂规则
-
-## 📊 性能建议
-
-- **优先级设置**: 重要规则设置更高优先级
-- **条件优化**: 简单条件比表达式条件性能更好
-- **合理聚合**: 避免过小的聚合窗口影响性能
-- **过滤在前**: 先过滤再聚合，提高效率
-
-## 🆘 常见问题
-
-**Q: 规则不生效？**
-A: 检查 `enabled: true` 和条件匹配
-
-**Q: 报警太频繁？**  
-A: 调整报警阈值或增加throttle设置
-
-**Q: 数据聚合不准确？**
-A: 检查窗口大小和触发条件设置
-
-**Q: 新增强过滤器如何使用？**
-A: 参考 `05_enhanced_filters_example.json` 中的配置
-
-更多详细文档请参考 `docs/` 目录中的相关文档。
+- 规则是否加载：启动日志中搜索规则 ID；校验失败的规则会记录"规则验证失败，已跳过"。
+- 规则是否命中：订阅 `iot.rules.matched`（`nats sub iot.rules.matched`），或在 Web 规则页查看。
+- 动作输出：聚合结果 `iot.rules.aggregate.>`，forward `iot.rules.forward.>`（或配置的 subject），transform `transformed.>`，告警 `iot.alerts.>`。

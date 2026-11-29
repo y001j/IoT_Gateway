@@ -1,86 +1,38 @@
-# IoT Gateway 文档
+# 文档
 
-本文档集包含 IoT Gateway 项目的核心设计文档和用户指南。
+## 入门
 
-## 📚 文档结构
+- [快速入门](quick_start.md)：启动网关和管理界面、写第一条规则、接入设备
+- 项目概况、部署（编译、管理界面、Docker）见根目录的 [README](../README.md)
 
-### 🚀 快速开始
-- [快速入门指南](quick_start.md) - 项目安装、配置和基本使用指南
+## 规则引擎
 
-### 🏗️ 系统架构
-- [核心运行时设计](core_runtime.md) - Core Runtime 模块设计文档
-- [插件管理器设计](plugin_manager.md) - Plugin Manager 模块设计文档  
-- [ISP协议架构](isp_architecture.md) - IoT Sidecar Protocol 架构设计
-- [NATS消息总线架构](nats_architecture.md) - NATS 集成架构设计
+- [规则引擎](rule_engine.md)：条件、动作管道（告警、转换、过滤、聚合、转发、写入设备）、校验、配置
+- [规则示例](rule_examples.md)：常见场景的规则写法
+- [聚合函数](aggregation_functions.md)：26 种聚合函数和窗口配置
+- [复合数据类型](complex_data_types.md)：GPS、向量、颜色、数组、矩阵、时间序列
+- [告警与通知](alerts.md)：告警的产生、合并、自动解决、通知渠道
+- 仓库 `rules/` 目录下的示例规则：[rules/README.md](../rules/README.md)
 
-### 📋 规则引擎
-- [规则引擎概览](rule_engine.md) - 规则引擎完整文档
-- [复合数据类型支持](complex_data_types.md) - GPS、3D向量、颜色等复合数据处理
-- [聚合函数详解](aggregation_functions.md) - 28种聚合函数的完整说明
-- [规则示例集合](rule_examples.md) - 丰富的规则配置示例和最佳实践
-- [规则引擎详细文档](rule_engine/) - 分模块详细文档
-  - [01_概览](rule_engine/01_overview.md) - 规则引擎概述
-  - [02_配置](rule_engine/02_configuration.md) - 规则配置详解
-  - [03_动作](rule_engine/03_actions.md) - 动作处理器详解
-  - [04_API参考](rule_engine/04_api_reference.md) - API接口文档
-  - [05_最佳实践](rule_engine/05_best_practices.md) - 使用最佳实践
+## 采集与输出
 
-## 🎯 文档指南
+- [Modbus 适配器](modbus_adapter.md)：TCP/RTU、多从站、按位、字符串、采集周期、故障隔离、写入、本地模拟器
+- [插件管理器](plugin_manager.md)：实例、内置适配器和连接器、数据管道、在线修改配置
+- [NATS 消息总线](nats_architecture.md)：主题、连接器订阅、内嵌 MQTT
+- [本地暂存](design_local_storage.md)：断网续传、近期数据查询、汇总层
+- [ISP 协议](isp_architecture.md)：外部插件（sidecar 进程）
 
-### 用户类型导航
+## 运行与部署
 
-**📱 新用户**
-1. 阅读项目 [README.md](../README.md) 了解项目概况
-2. 跟随 [快速入门指南](quick_start.md) 进行初始设置
-3. 学习 [规则引擎概览](rule_engine.md) 了解核心功能
+- [核心运行时](core_runtime.md)：启动流程、生命周期、运维接口、配置段
+- [热加载](HOT_RELOAD_CONFIGURATION.md)：规则文件和配置文件的监控
+- [ARM 部署](arm_deployment.md)：交叉编译、设备部署、资源调优、32 位原子操作对齐
 
-**🔧 开发者**
-1. 学习 [系统架构](#🏗️-系统架构) 了解整体设计
-2. 深入 [规则引擎详细文档](rule_engine/) 了解核心组件
-3. 参考 [最佳实践](rule_engine/05_best_practices.md) 进行开发
+## 历史记录
 
-**🚀 部署运维**
-1. 查看 [NATS架构](nats_architecture.md) 了解消息总线配置
-2. 学习 [插件管理](plugin_manager.md) 了解插件部署
-3. 参考主项目 [README.md](../README.md) 的部署指南
+- [项目评审（2026-11）](project_review_2026-11.md)、[修复报告（2026-11）](fix_report_2026-11.md)：记录当时的代码状态和修改，当前行为以上面的文档为准
 
-### 技术主题导航
+## 维护
 
-**🔌 插件开发**
-- [插件管理器设计](plugin_manager.md) - 了解插件架构
-- [ISP协议架构](isp_architecture.md) - Sidecar 插件通信协议
-
-**📡 数据处理**  
-- [规则引擎概览](rule_engine.md) - 数据处理规则系统
-- [复合数据类型支持](complex_data_types.md) - 高级数据类型处理能力
-- [聚合函数详解](aggregation_functions.md) - 28种统计分析函数
-- [规则示例集合](rule_examples.md) - 实用的规则配置案例
-- [NATS架构](nats_architecture.md) - 消息总线数据流
-
-**⚙️ 系统集成**
-- [核心运行时](core_runtime.md) - 系统启动和生命周期
-- [快速入门](quick_start.md) - 完整集成示例
-
-## 📝 文档维护
-
-### 版本信息
-- **文档版本**: v1.0.0
-- **最后更新**: 2025-08-14
-- **维护者**: IoT Gateway Team
-
-### 贡献指南
-欢迎改进文档！请遵循：
-1. 保持文档结构清晰简洁
-2. 使用清晰的标题和目录结构
-3. 提供实用的代码示例
-4. 及时更新过时信息
-
-### 文档规范
-- 使用 Markdown 格式编写
-- 包含适当的代码示例和配置
-- 提供清晰的图表和架构图
-- 保持技术文档的准确性和时效性
-
----
-
-💡 **提示**: 如果找不到所需信息，请查看主项目的 [README.md](../README.md) 或提交 [Issue](https://github.com/y001j/IoT_Gateway/issues) 获取帮助。
+- 文档中的 ```json 规则/动作/条件示例由 `go test ./internal/rules/actions/ -run TestDocJSONExamplesAreValid` 用规则引擎的校验检查；说明性的片段（带注释或省略号）请用 ```jsonc。
+- 修改了配置项、接口或行为时，同步更新对应文档和 `CLAUDE.md`。

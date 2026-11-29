@@ -211,16 +211,18 @@ export const useRealTimeData = () => {
           break;
 
         case 'alert_resolved':
-          // 处理告警解决
+        case 'alert_updated':
+        case 'alert_deleted':
+          // 处理告警解决/确认/修改/删除（告警页据此刷新列表和统计）
           if (message.data && typeof message.data === 'object') {
             const alertData = message.data as { alert_id: string; timestamp: string; [field: string]: unknown };
-            console.log('✅ 告警已解决:', alertData.alert_id);
+            console.log('🔔 告警状态变化:', message.type, alertData.alert_id);
             
             // 添加到告警列表
             const newAlerts = [...prevData.alerts, {
               id: alertData.alert_id,
               timestamp: alertData.timestamp,
-              type: 'alert_resolved',
+              type: message.type,
               data: alertData
             }];
             

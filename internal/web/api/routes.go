@@ -220,6 +220,14 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 				}
 			}
 
+			// 设备控制（写入）：只能写配置中声明为 writable 的数据点
+			controlHandler := NewControlHandler(svc)
+			control := protected.Group("/control")
+			{
+				control.GET("/points", controlHandler.GetWritablePoints)
+				control.POST("/write", op, controlHandler.WritePoint)
+			}
+
 			// 本地近期数据查询（需要 storage.enabled）
 			dataHandler := NewDataHandler(svc)
 			data := protected.Group("/data")

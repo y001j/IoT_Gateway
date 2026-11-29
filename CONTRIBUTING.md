@@ -58,21 +58,16 @@ git checkout -b fix/issue-number
 
 ##### Go 代码规范
 - 遵循 [Go Code Review Comments](https://github.com/golang/go/wiki/CodeReviewComments)
-- 使用 `gofmt` 格式化代码
-- 使用 `go vet` 进行静态检查
-- 添加必要的单元测试
-- 保持函数简洁，单个函数不超过 50 行
-- 添加适当的注释，特别是导出的函数和类型
+- 代码注释、日志和文档以中文为主
+- 添加必要的单元测试；测试不能依赖外部服务（需要 NATS 时用 `internal/testutil.StartNATS(t)` 启动随机端口的内嵌服务器）
+- CI 的 gosec 安全扫描要求 0 个问题：错误要处理或显式 `_ =` 忽略，确认安全的情况用 `// #nosec Gxxx -- 理由` 标注
+- 32 位 ARM 上被 `sync/atomic` 访问的 64 位字段要对齐（优先用 `atomic.Int64`），见 [ARM 部署](docs/arm_deployment.md)
+- 更多约定见 [CLAUDE.md](CLAUDE.md)
 
 ```bash
-# 格式化代码
-go fmt ./...
-
-# 静态检查
+gofmt -s -l .          # 输出必须为空（gofmt -s -w . 自动修复）
 go vet ./...
-
-# 运行测试
-go test ./...
+go test -race ./...
 ```
 
 ##### TypeScript/React 代码规范
@@ -87,10 +82,13 @@ cd web/frontend
 # 代码检查
 npm run lint
 
-# 格式化
+# 自动修复
 npm run lint:fix
 
-# 测试
+# 类型检查
+npx tsc --noEmit --skipLibCheck
+
+# 测试（src/utils 下的纯函数，新增文件需加入 scripts/run-unit-tests.mjs 的 TEST_SOURCES）
 npm test
 ```
 
@@ -132,9 +130,8 @@ docs: update API documentation for new endpoints
    - 添加了必要的测试
 
 2. **更新文档**
-   - API 变更需要更新文档
-   - 新功能需要更新 README
-   - 配置变更需要更新配置说明
+   - 接口、配置项或行为变更时更新 `docs/` 下对应的文档（目录见 [docs/README.md](docs/README.md)）
+   - 文档中的 ```json 规则示例会被测试校验，说明性片段用 ```jsonc
 
 3. **创建 Pull Request**
    - 提供清晰的标题和描述
@@ -172,10 +169,14 @@ go test -coverprofile=coverage.out ./...
 go tool cover -html=coverage.out
 ```
 
-2. **集成测试**
+2. **端到端测试**
+`internal/core` 的 `TestRuntimeEndToEnd` 用仓库中的真实配置启动整个网关；`TestRepoConfigAdaptersInit`、`TestRepoRuleFilesAreValid` 校验仓库中的配置和示例规则。它们包含在 `go test ./...` 中。
+
 ```bash
-# 运行集成测试
-go test -tags=integration ./...
+# 热路径基准测试
+go test -run XXX -bench . ./internal/rules/ ./internal/model/
+# 端到端压测
+go run ./cmd/tools/benchmark -duration 20s -rules 10
 ```
 
 3. **前端测试**
@@ -187,8 +188,8 @@ npm test
 #### 测试要求
 
 - 新功能必须包含单元测试
-- 测试覆盖率应保持在 80% 以上
-- 集成测试应该测试端到端的功能
+- 修复 bug 时补充能复现该 bug 的测试
+- 不可达的死代码直接删除（`deadcode -test ./...`），不要为它补测试
 - 性能敏感的代码应包含基准测试
 
 ## 📦 发布流程

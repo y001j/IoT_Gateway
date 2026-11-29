@@ -232,6 +232,11 @@ func (e *Evaluator) getFieldValue(field string, point model.Point) (interface{},
 	case "key":
 		current = point.Key
 	case "value":
+		// 复合数据的子字段：value.latitude、value.x、value.hue、value.size 等
+		// （以前只能写成 location.latitude 这类"任意前缀.子字段"，value.xxx 求值失败）
+		if len(parts) > 1 && point.IsComposite() {
+			return e.getCompositeFieldValue(field, parts, point)
+		}
 		current = point.Value
 	case "type":
 		current = string(point.Type)

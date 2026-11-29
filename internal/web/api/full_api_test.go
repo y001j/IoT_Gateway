@@ -411,3 +411,60 @@ func TestAlertRulesChannelsAndMonitoringRoutes(t *testing.T) {
 		t.Errorf("在线重启不支持，应返回 501, got %d", code)
 	}
 }
+
+// 告警变更（创建/确认/解决/删除）应实时推送给 WebSocket 客户端，前端据此刷新告警列表和统计。
+// 以前 WebSocket 没有订阅告警事件主题，统计中的总数、活跃数不会自动增加
+func TestWebSocketPushesAlertEvents(t *testing.T) {
+	r, _, _ := newNATSRouter(t)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	tok := login(t, r, "admin", "handler-test-pass")
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws/realtime?token="+tok, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	readWS(t, conn, "welcome")
+
+	// 只订阅 iot_data 的客户端也要收到告警事件
+	conn.WriteJSON(map[string]interface{}{"type": "unsubscribe", "data": map[string]interface{}{"channel": "rule_event"}})
+
+	// 等待指定告警的指定事件（系统告警服务可能同时产生其他告警事件）
+	waitAlertEvent := func(typ, id string) map[string]interface{} {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			msg := readWS(t, conn, typ)
+			data, _ := msg["data"].(map[string]interface{})
+			if id == "" || data["alert_id"] == id {
+				return data
+			}
+		}
+		t.Fatalf("未收到告警 %s 的 %s 事件", id, typ)
+		return nil
+	}
+
+	code, resp := doJSON(t, r, "POST", "/api/v1/alerts", tok, map[string]interface{}{
+		"title": "ws-push", "description": "d", "level": "critical", "source": "manual"})
+	if code != 200 && code != 201 {
+		t.Fatalf("创建告警失败: %d %v", code, resp)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(resp.Data, &created); err != nil || created.ID == "" {
+		t.Fatalf("创建告警响应错误: %v %s", err, resp.Data)
+	}
+
+	ev := waitAlertEvent("alert_created", created.ID)
+	if a, _ := ev["alert"].(map[string]interface{}); a["title"] != "ws-push" || a["status"] != "active" {
+		t.Fatalf("告警创建事件内容错误: %v", ev)
+	}
+	doJSON(t, r, "POST", "/api/v1/alerts/"+created.ID+"/acknowledge", tok, map[string]interface{}{"comment": "c"})
+	waitAlertEvent("alert_updated", created.ID)
+	doJSON(t, r, "POST", "/api/v1/alerts/"+created.ID+"/resolve", tok, map[string]interface{}{"comment": "c"})
+	waitAlertEvent("alert_resolved", created.ID)
+	doJSON(t, r, "DELETE", "/api/v1/alerts/"+created.ID, tok, nil)
+	waitAlertEvent("alert_deleted", created.ID)
+}

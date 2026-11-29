@@ -13,9 +13,8 @@ services:
       - ./rules:/app/rules:ro
       - ./logs:/app/logs
       - ./data:/app/data
-    environment:
-      - LOG_LEVEL=info
-      - NATS_URL=nats://nats-server:4222
+    # 网关从 config.yaml 读取配置（环境变量不会覆盖嵌套配置项）。使用下面的 nats-server 时，
+    # 把 config.yaml 中的 gateway.nats_url 改为 "nats://nats-server:4222"；保持 "embedded" 则使用网关内嵌的 NATS
     depends_on:
       - nats-server
       - influxdb
@@ -100,7 +99,6 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin123
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
       - influxdb
     restart: unless-stopped

@@ -111,7 +111,10 @@ type ModbusConfig struct {
 
 	SlaveID   byte             `json:"slave_id" yaml:"slave_id" validate:"max=247"`
 	Protocol  string           `json:"protocol,omitempty" yaml:"protocol,omitempty" validate:"oneof=tcp rtu"`
-	Registers []ModbusRegister `json:"registers" yaml:"registers" validate:"required,min=1"`
+	Registers []ModbusRegister `json:"registers,omitempty" yaml:"registers,omitempty"` // 属于 slave_id 的寄存器（单从站写法）
+	// 多从站：同一条 RS-485 总线或同一个 Modbus TCP 网关后面的多台设备共用一个连接，轮流采集。
+	// 可以和顶层 registers 同时使用，两者至少配置一个寄存器
+	Slaves []ModbusSlave `json:"slaves,omitempty" yaml:"slaves,omitempty"`
 
 	// 默认字节序（寄存器未单独配置时使用）：ABCD(大端，默认) / CDAB / BADC / DCBA
 	ByteOrder string `json:"byte_order,omitempty" yaml:"byte_order,omitempty" validate:"oneof=ABCD CDAB BADC DCBA"`
@@ -120,15 +123,48 @@ type ModbusConfig struct {
 	MaxReadGap   uint16 `json:"max_read_gap,omitempty" yaml:"max_read_gap,omitempty"`
 	// 断线重连的最大退避时间（默认 60s）
 	ReconnectMaxBackoff Duration `json:"reconnect_max_backoff,omitempty" yaml:"reconnect_max_backoff,omitempty"`
+	// 从站连续无响应多少次后暂停采集（默认 3）。暂停期间不再等待它超时，避免拖慢总线上的其他设备；
+	// 暂停时间从 interval 开始翻倍，最长 slave_max_backoff（默认 60s），到期后重新尝试
+	SlaveFailThreshold int      `json:"slave_fail_threshold,omitempty" yaml:"slave_fail_threshold,omitempty" validate:"min=0,max=100"`
+	SlaveMaxBackoff    Duration `json:"slave_max_backoff,omitempty" yaml:"slave_max_backoff,omitempty"`
+}
+
+// ModbusSlave 一台 Modbus 从站
+type ModbusSlave struct {
+	SlaveID byte `json:"slave_id" yaml:"slave_id" validate:"max=247"`
+	// 该从站寄存器默认的设备 ID（寄存器可以单独覆盖）
+	DeviceID string `json:"device_id,omitempty" yaml:"device_id,omitempty"`
+	// 该从站寄存器默认的采集周期，未配置时使用适配器的 interval
+	Interval Duration `json:"interval,omitempty" yaml:"interval,omitempty"`
+	// 该从站默认字节序，覆盖适配器级别的 byte_order
+	ByteOrder string           `json:"byte_order,omitempty" yaml:"byte_order,omitempty" validate:"oneof=ABCD CDAB BADC DCBA"`
+	Registers []ModbusRegister `json:"registers" yaml:"registers" validate:"required,min=1"`
 }
 
 // ModbusRegister represents a Modbus register configuration
 type ModbusRegister struct {
 	Address  uint16 `json:"address" yaml:"address"`
 	Type     string `json:"type" yaml:"type" validate:"required,oneof=coil discrete_input input_register holding_register"`
-	DataType string `json:"data_type,omitempty" yaml:"data_type,omitempty" validate:"oneof=uint16 int16 uint32 int32 float32 uint64 int64 float64"`
-	DeviceID string `json:"device_id" yaml:"device_id" validate:"required"`
+	DataType string `json:"data_type,omitempty" yaml:"data_type,omitempty" validate:"oneof=uint16 int16 uint32 int32 float32 uint64 int64 float64 string"`
+	// 设备 ID；在 slaves 中可以省略，使用从站的 device_id
+	DeviceID string `json:"device_id,omitempty" yaml:"device_id,omitempty"`
 	Key      string `json:"key" yaml:"key" validate:"required"`
+	// 取寄存器中的某一位（0 为最低位），输出布尔值。按 data_type 的宽度解释：uint16 为 0-15，uint32 为 0-31
+	Bit *int `json:"bit,omitempty" yaml:"bit,omitempty"`
+	// data_type 为 string 时占用的寄存器数量（每个寄存器 2 个 ASCII 字符），末尾的 \0 和空格会被去掉
+	Length uint16 `json:"length,omitempty" yaml:"length,omitempty" validate:"max=125"`
+	// 该寄存器的采集周期，覆盖从站和适配器的 interval（例如累计量、配置参数可以一分钟采一次）
+	Interval Duration `json:"interval,omitempty" yaml:"interval,omitempty"`
+
+	// 写入（反向控制）：只有 writable 为 true 的线圈和保持寄存器可以通过控制接口写入
+	Writable bool `json:"writable,omitempty" yaml:"writable,omitempty"`
+	// 写入值的范围（换算后的工程值），超出范围的写入会被拒绝
+	Min *float64 `json:"min,omitempty" yaml:"min,omitempty"`
+	Max *float64 `json:"max,omitempty" yaml:"max,omitempty"`
+	// 单个保持寄存器也用功能码 16（写多个寄存器）写入，用于只支持 FC16 的设备。默认 16 位用 FC06
+	WriteMultiple bool `json:"write_multiple,omitempty" yaml:"write_multiple,omitempty"`
+	// 说明，显示在控制页面
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// 线性换算：value*scale + offset。scale 未配置（0）时按 1 处理；
 	// 配置了非 1 的 scale 或非 0 的 offset 时输出浮点数，避免小数被截断。
 	Scale  float64 `json:"scale,omitempty" yaml:"scale,omitempty"`

@@ -1,0 +1,45 @@
+{
+  "id": "temperature_window_alert",
+  "name": "温度窗口告警（示例）",
+  "description": "5 分钟内最高温度超过 40 时告警，回落后自动解决：聚合结果作为告警的输入，告警的 condition 判断 agg_max",
+  "enabled": false,
+  "priority": 100,
+  "version": 2,
+  "conditions": {
+    "field": "key",
+    "operator": "eq",
+    "value": "temperature"
+  },
+  "actions": [
+    {
+      "type": "aggregate",
+      "config": {
+        "functions": [
+          "avg",
+          "max"
+        ],
+        "group_by": [
+          "device_id"
+        ],
+        "output_key": "{{.Key}}_5m",
+        "window": "5m",
+        "window_type": "time"
+      }
+    },
+    {
+      "type": "alert",
+      "config": {
+        "condition": {
+          "field": "agg_max",
+          "operator": "gt",
+          "value": 40
+        },
+        "level": "warning",
+        "message": "设备 {{.DeviceID}} 5 分钟温度均值 {{.Value}}，最高温度超过 40",
+        "resolve_on_recover": true
+      }
+    }
+  ],
+  "created_at": "2026-11-28T02:06:08.976372+09:00",
+  "updated_at": "2026-11-28T02:06:34.406964+09:00"
+}

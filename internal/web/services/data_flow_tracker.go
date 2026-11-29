@@ -52,10 +52,14 @@ type flowCounter struct {
 	deviceID, key string
 	lastValue     interface{}
 	lastTimestamp time.Time
-	latencySum    time.Duration
+	latencyEWMA   float64 // 最近的采集延迟（毫秒，指数滑动平均）。以前是从开始统计起的累计平均，后期几乎不变
 	latencyN      int64
+	source        string // 数据点的 source 标签（适配器类型）
 	snaps         []flowSnapshot
 }
+
+// latencyAlpha 延迟滑动平均的权重：每个序列每秒采样一次，约 10 秒内的样本占主要权重
+const latencyAlpha = 0.2
 
 func newDataFlowTracker(nc *nats.Conn) *dataFlowTracker {
 	return &dataFlowTracker{
@@ -148,10 +152,18 @@ func (t *dataFlowTracker) handle(msg *nats.Msg) {
 	if p.DeviceID != "" {
 		fc.deviceID, fc.key = p.DeviceID, p.Key
 	}
+	if src, ok := p.GetTag("source"); ok {
+		fc.source = src
+	}
 	fc.lastValue = p.Value
 	fc.lastTimestamp = p.Timestamp
 	if !p.Timestamp.IsZero() {
-		fc.latencySum += time.Since(p.Timestamp)
+		sample := float64(time.Since(p.Timestamp).Nanoseconds()) / 1e6
+		if fc.latencyN == 0 {
+			fc.latencyEWMA = sample
+		} else {
+			fc.latencyEWMA = latencyAlpha*sample + (1-latencyAlpha)*fc.latencyEWMA
+		}
 		fc.latencyN++
 	}
 	fc.mu.Unlock()
@@ -203,14 +215,14 @@ func (t *dataFlowTracker) metrics(window time.Duration, now time.Time) []models.
 			baseAt, baseCount, baseBytes = s.at, s.count, s.bytes
 		}
 		m := models.DataFlowMetrics{
-			AdapterName:   fc.deviceID,
+			AdapterName:   fc.source, // 适配器类型（来自 source 标签；以前误填为设备 ID）
 			DeviceID:      fc.deviceID,
 			Key:           fc.key,
 			LastValue:     fc.lastValue,
 			LastTimestamp: fc.lastTimestamp,
 		}
 		if fc.latencyN > 0 {
-			m.LatencyMS = float64((fc.latencySum / time.Duration(fc.latencyN)).Nanoseconds()) / 1e6
+			m.LatencyMS = fc.latencyEWMA
 		}
 		fc.mu.Unlock()
 		if elapsed := now.Sub(baseAt).Seconds(); elapsed > 0 {

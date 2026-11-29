@@ -1,3 +1,4 @@
+import { percentFormat } from '../utils/systemMetrics';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, App, Button, Card, Col, DatePicker, Empty, InputNumber, Popconfirm, Progress, Row, Select, Space,
@@ -221,7 +222,7 @@ const HistoryPage: React.FC = () => {
           <Col xs={12} md={6}><Statistic title="占用" value={formatBytes(stream?.bytes ?? 0)} /></Col>
           <Col xs={12} md={6}>
             <div style={{ color: 'rgba(0,0,0,0.45)', marginBottom: 4 }}>容量使用</div>
-            <Progress percent={Math.round((stream?.usage_ratio ?? 0) * 100)} status={(stream?.usage_ratio ?? 0) > 0.9 ? 'exception' : 'normal'} />
+            <Progress percent={Math.round((stream?.usage_ratio ?? 0) * 100)} status={(stream?.usage_ratio ?? 0) > 0.9 ? 'exception' : 'normal'} format={percentFormat} />
           </Col>
           <Col xs={12} md={6}>
             <Statistic title="最早数据" value={stream?.first_time && stream.messages > 0 ? dayjs(stream.first_time).format('MM-DD HH:mm:ss') : '-'} />

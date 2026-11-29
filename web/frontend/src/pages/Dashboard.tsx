@@ -37,6 +37,7 @@ import { SystemMonitorChart } from '../components/charts/SystemMonitorChart';
 import { IoTDataChart } from '../components/charts/IoTDataChart';
 import { useRealTimeData } from '../hooks/useRealTimeData';
 import { lightweightMetricsService, type LightweightMetrics } from '../services/lightweightMetricsService';
+import { clampPercent, formatUpdatedAt, resourceUsage, percentFormat } from '../utils/systemMetrics';
 import type { Plugin } from '../types/plugin';
 import type { Alert } from '../types/alert';
 import { authService } from '../services/authService';
@@ -327,14 +328,19 @@ const Dashboard: React.FC = () => {
       successRate: metricsData.rules.actions_executed > 0 
         ? `${((metricsData.rules.actions_succeeded / metricsData.rules.actions_executed) * 100).toFixed(1)}%`
         : '0%',
-      cpuUsage: metricsData.system.cpu_usage_percent,
-      memoryUsagePercent: Math.round((metricsData.system.memory_usage_bytes / 1024 / 1024 / 1024) * 10),
+      // 以前内存使用率用"进程堆内存字节数 / 1GB × 10"计算（几乎总是 0），现在用整机内存使用率
+      resources: resourceUsage(metricsData.system),
+      updatedAt: formatUpdatedAt(metricsData.last_updated),
       hasActionsFailed: metricsData.rules.actions_failed > 0
     };
   }, [metricsData]);
 
   // 缓存当前时间字符串，避免每秒都重新计算
-  const currentTime = useMemo(() => new Date().toLocaleTimeString(), []);
+  // 资源数据：/metrics 优先，WebSocket 推送的系统状态作为备选；百分比和颜色阈值使用同一份数据
+  const cpuPercent = formattedMetrics?.resources ? formattedMetrics.resources.cpu : clampPercent(stats.cpuUsage);
+  const memoryPercent = formattedMetrics?.resources ? formattedMetrics.resources.memory : clampPercent(stats.memoryUsage);
+  // "最后更新"是数据实际刷新的时间（以前是页面首次渲染的时间，之后不再变化）
+  const currentTime = formattedMetrics?.updatedAt ?? '-';
 
   const tabItems = useMemo(() => [
     {
@@ -447,9 +453,10 @@ const Dashboard: React.FC = () => {
                     <Text style={{ fontSize: '12px' }}>CPU 使用率</Text>
                     <Progress
                       size="small"
-                      percent={Math.round(formattedMetrics?.cpuUsage || stats.cpuUsage)}
-                      status={stats.cpuUsage > 80 ? 'exception' : 'active'}
-                      strokeColor={stats.cpuUsage > 80 ? '#f5222d' : '#1890ff'}
+                      percent={Math.round(cpuPercent)}
+                      status={cpuPercent > 80 ? 'exception' : 'active'}
+                      format={percentFormat}
+                      strokeColor={cpuPercent > 80 ? '#f5222d' : '#1890ff'}
                       showInfo={true}
                     />
                   </div>
@@ -459,9 +466,10 @@ const Dashboard: React.FC = () => {
                     <Text style={{ fontSize: '12px' }}>内存使用率</Text>
                     <Progress
                       size="small"
-                      percent={formattedMetrics?.memoryUsagePercent || Math.round(stats.memoryUsage)}
-                      status={stats.memoryUsage > 85 ? 'exception' : 'active'}
-                      strokeColor={stats.memoryUsage > 85 ? '#f5222d' : '#52c41a'}
+                      percent={Math.round(memoryPercent)}
+                      status={memoryPercent > 85 ? 'exception' : 'active'}
+                      format={percentFormat}
+                      strokeColor={memoryPercent > 85 ? '#f5222d' : '#52c41a'}
                       showInfo={true}
                     />
                   </div>
@@ -635,7 +643,7 @@ const Dashboard: React.FC = () => {
         refreshInterval={3000}
       />
     }
-  ], [formattedMetrics, metricsLoading, stats, isConnected, connectionState, currentTime, plugins, loading, recentAlerts, refreshData]);
+  ], [formattedMetrics, metricsLoading, stats, isConnected, connectionState, currentTime, cpuPercent, memoryPercent, plugins, loading, recentAlerts, refreshData]);
 
       if (loading) {
     return (

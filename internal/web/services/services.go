@@ -114,16 +114,16 @@ func NewServices(config *ServiceConfig) (*Services, error) {
 		ruleService = &emptyRuleService{}
 	}
 
-	// 创建告警服务
-	var alertService AlertService
-	if config.NATSConn != nil {
-		alertService = NewAlertServiceWithNATS(config.NATSConn)
-	} else {
-		alertService = NewAlertService()
+	// 创建告警服务：使用 SQLite 时告警、通知渠道、告警规则持久化到数据库
+	var recordStore AlertRecordStore
+	if sq, ok := store.(*SQLiteStore); ok {
+		recordStore = sq
 	}
+	alertService := NewAlertServiceWithStore(config.NATSConn, recordStore)
 
-	// 创建通知服务
+	// 创建通知服务：新告警、告警解决时按渠道配置自动发送
 	notificationService := NewNotificationService(alertService)
+	alertService.SetNotifier(notificationService)
 
 	// 创建告警集成服务（如果有NATS连接）
 	var alertIntegration *AlertIntegrationService
@@ -149,6 +149,14 @@ func NewServices(config *ServiceConfig) (*Services, error) {
 		systemService = NewSystemServiceWithMainConfig(config.Auth, configService, config.MainConfigPath)
 	} else {
 		systemService = NewSystemService(config.Auth, configService)
+	}
+
+	if config.Metrics != nil {
+		if ss, ok := systemService.(interface {
+			SetGatewayMetrics(*metrics.LightweightMetrics)
+		}); ok {
+			ss.SetGatewayMetrics(config.Metrics)
+		}
 	}
 
 	services := &Services{
@@ -242,7 +250,10 @@ func (s *Services) Close() error {
 	// 先停止服务
 	_ = s.Stop()
 
-	// 关闭数据库连接
+	// 先把未保存的告警写入数据库，再关闭数据库连接
+	if s.Alert != nil {
+		_ = s.Alert.Close()
+	}
 	if store, ok := s.store.(*SQLiteStore); ok {
 		return store.Close()
 	}

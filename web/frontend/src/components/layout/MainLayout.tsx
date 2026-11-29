@@ -10,6 +10,7 @@ import {
   SettingOutlined,
   LogoutOutlined,
   LineChartOutlined,
+  ControlOutlined,
 } from '@ant-design/icons';
 import { authService } from '../../services/authService';
 
@@ -36,6 +37,7 @@ const MainLayout: React.FC = () => {
     if (path.startsWith('/monitoring')) return ['5'];
     if (path.startsWith('/system')) return ['6'];
     if (path.startsWith('/history')) return ['7'];
+    if (path.startsWith('/control')) return ['8'];
     return ['1'];
   };
 
@@ -70,6 +72,11 @@ const MainLayout: React.FC = () => {
       key: '7',
       icon: <LineChartOutlined />,
       label: <Link to="/history">历史数据</Link>,
+    },
+    {
+      key: '8',
+      icon: <ControlOutlined />,
+      label: <Link to="/control">设备控制</Link>,
     },
     {
       key: '6',

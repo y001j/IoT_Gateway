@@ -490,6 +490,39 @@ southbound:
               change_elements: 3
               unit: "celsius"
 
+    # Modbus TCP 示例：连接本地模拟器（先运行 go run ./cmd/tools/modbus-sim），
+    # 默认不启动，在“插件管理”页面点“启动”。配置说明见 docs/modbus_adapter.md
+    - name: "modbus_demo"
+      type: "modbus"
+      enabled: false
+      config:
+        name: "modbus_demo"
+        type: "modbus"
+        protocol: "tcp"
+        host: "127.0.0.1"
+        port: 1502
+        interval: "2s"
+        timeout: "1s"
+        slaves:
+          - slave_id: 1
+            device_id: "chiller_1"
+            registers:
+              - { address: 0, type: "holding_register", data_type: "int16", scale: 0.1, key: "supply_temp", description: "出水温度" }
+              - { address: 1, type: "holding_register", data_type: "uint16", scale: 0.1, key: "setpoint", writable: true, min: 5, max: 30, description: "温度设定（℃）" }
+              - { address: 2, type: "holding_register", data_type: "float32", key: "frequency", writable: true, min: 0, max: 50, description: "压缩机频率（Hz）" }
+              - { address: 4, type: "holding_register", bit: 0, key: "running" }
+              - { address: 4, type: "holding_register", bit: 1, key: "high_temp_alarm" }
+              - { address: 4, type: "holding_register", bit: 2, key: "remote_mode", writable: true, description: "远程模式" }
+              - { address: 10, type: "holding_register", data_type: "string", length: 8, key: "model", interval: "1m" }
+              - { address: 0, type: "coil", key: "pump_on", writable: true, description: "水泵启停" }
+          - slave_id: 2
+            device_id: "meter_1"
+            interval: "5s"
+            registers:
+              - { address: 0, type: "input_register", data_type: "float32", key: "voltage" }
+              - { address: 2, type: "input_register", data_type: "float32", key: "current" }
+              - { address: 4, type: "input_register", data_type: "uint32", key: "energy" }
+
 # 北向输出配置 - 数据目的地
 northbound:
   sinks:

@@ -139,7 +139,9 @@ func TestNotificationServiceChannels(t *testing.T) {
 	failing := mk("fail", "webhook", true, map[string]interface{}{"url": srv.URL + "/fail"})
 	disabled := mk("off", "webhook", false, map[string]interface{}{"url": srv.URL + "/off"})
 	noURL := mk("nourl", "webhook", true, map[string]interface{}{})
-	unknown := mk("weird", "pigeon", true, nil)
+	if _, err := alerts.CreateNotificationChannel(&models.NotificationChannelCreateRequest{Name: "weird", Type: "pigeon", Enabled: true}); err == nil {
+		t.Fatal("未知类型的渠道应在创建时被拒绝")
+	}
 
 	ns := NewNotificationService(alerts)
 	alert := &models.Alert{ID: "a1", Title: "高温", Level: "critical", Source: "rule", Status: "active", CreatedAt: time.Now()}
@@ -155,7 +157,7 @@ func TestNotificationServiceChannels(t *testing.T) {
 		t.Fatalf("通知内容错误: %v", bodies)
 	}
 	mu.Unlock()
-	for name, id := range map[string]string{"服务端 500": failing, "已禁用": disabled, "缺少 URL": noURL, "未知类型": unknown, "不存在": "nope"} {
+	for name, id := range map[string]string{"服务端 500": failing, "已禁用": disabled, "缺少 URL": noURL, "不存在": "nope"} {
 		if err := ns.SendNotification(id, alert); err == nil {
 			t.Errorf("%s 应返回错误", name)
 		}
@@ -163,7 +165,7 @@ func TestNotificationServiceChannels(t *testing.T) {
 	if err := ns.TestChannel(hook); err != nil {
 		t.Fatalf("测试渠道失败: %v", err)
 	}
-	if chs, _ := ns.GetChannels(); len(chs) < 7 {
+	if chs, _ := ns.GetChannels(); len(chs) != 6 {
 		t.Fatalf("渠道数量错误")
 	}
 

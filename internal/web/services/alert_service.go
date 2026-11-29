@@ -1,6 +1,7 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -21,6 +22,9 @@ type AlertService interface {
 	DeleteAlert(id string) error
 	AcknowledgeAlert(id string, userID string, comment string) error
 	ResolveAlert(id string, userID string, comment string) error
+	// ResolveByDedupKey 解决去重键对应的未解决告警，返回告警 ID；没有未解决告警时返回空字符串。
+	// sourceAlertID 不为空时，只解决 Data["source_alert_id"] 与之相同的告警（迟到的恢复事件不会误解决新告警）
+	ResolveByDedupKey(dedupKey, sourceAlertID, userID, comment string) (string, error)
 	GetAlertStats() (*models.AlertStats, error)
 	GetAlertRules() ([]models.AlertRule, error)
 	CreateAlertRule(rule *models.AlertRuleCreateRequest) (*models.AlertRule, error)
@@ -32,6 +36,21 @@ type AlertService interface {
 	UpdateNotificationChannel(id string, channel *models.NotificationChannelUpdateRequest) (*models.NotificationChannel, error)
 	DeleteNotificationChannel(id string) error
 	TestNotificationChannel(id string) error
+	// DeliveryChannels 返回通知渠道的完整配置（包括密码等敏感字段），只供发送通知使用，不要返回给 API
+	DeliveryChannels() ([]models.NotificationChannel, error)
+	// SetNotifier 设置通知发送器：新告警和告警解决时按渠道配置发送通知
+	SetNotifier(n AlertNotifier)
+	// RecordNotification 记录一次通知的投递结果（保存在告警的 Data["notifications"] 中）
+	RecordNotification(alertID string, rec models.NotificationRecord)
+	// Close 把未保存的告警写入数据库并停止后台协程
+	Close() error
+}
+
+// AlertNotifier 告警通知发送器（notificationService 实现）
+type AlertNotifier interface {
+	// NotifyAlert 发送通知，event 为 created 或 resolved
+	NotifyAlert(alert models.Alert, event string)
+	TestChannel(channelID string) error
 }
 
 // alertService 告警服务实现
@@ -39,147 +58,157 @@ type alertService struct {
 	alerts               map[string]*models.Alert
 	alertRules           map[string]*models.AlertRule
 	notificationChannels map[string]*models.NotificationChannel
-	mu                   sync.RWMutex     // 添加读写锁保护
-	alertSubscriber      *AlertSubscriber // NATS告警订阅器
-	idCounter            int64            // ID计数器，确保唯一性
+	mu                   sync.RWMutex      // 添加读写锁保护
+	alertSubscriber      *AlertSubscriber  // NATS告警订阅器
+	idCounter            int64             // ID计数器，确保唯一性
+	natsConn             *nats.Conn        // 告警变更事件发布到 FrontendAlertSubject，WebSocket 转发给前端
+	dedupIndex           map[string]string // 去重键 -> 未解决告警 ID
+	maxAlerts            int               // 本地告警数量上限，超出时先淘汰最早的已解决告警
+
+	// 持久化：告警批量延迟写入，通知渠道和告警规则立即写入
+	store     AlertRecordStore
+	dirty     map[string]bool // 待写入的告警 ID -> 是否删除
+	flushCh   chan struct{}
+	flushStop chan struct{}
+	flushDone chan struct{}
+	closeOnce sync.Once
+
+	notifier AlertNotifier
 }
 
-// NewAlertService 创建告警服务
+// defaultMaxAlerts 内存中最多保留的告警数（告警存储在内存里，以前没有上限，规则频繁触发时内存持续增长）
+const defaultMaxAlerts = 10000
+
+// levelRank 告警级别的严重程度，合并告警时保留更严重的级别
+func levelRank(level string) int {
+	switch level {
+	case "critical":
+		return 4
+	case "error":
+		return 3
+	case "warning":
+		return 2
+	case "info":
+		return 1
+	}
+	return 0
+}
+
+// FrontendAlertSubject 告警创建/更新/解决/删除事件的主题，WebSocket 处理器订阅后推送给前端刷新列表和统计
+const FrontendAlertSubject = "iot.frontend.alerts"
+
+// publishAlertEvent 发布告警变更事件（eventType: alert_created/alert_updated/alert_resolved/alert_deleted）。
+// 所有来源（规则引擎、系统指标、手动）的告警都经过告警服务，在这里统一发布，前端才能及时刷新统计
+func (s *alertService) publishAlertEvent(eventType, alertID string, alert *models.Alert) {
+	if s.natsConn == nil {
+		return
+	}
+	ev := map[string]interface{}{
+		"type":      eventType,
+		"alert_id":  alertID,
+		"timestamp": time.Now(),
+	}
+	if alert != nil {
+		cp := *alert
+		ev["alert"] = &cp
+	}
+	data, err := json.Marshal(ev)
+	if err != nil {
+		log.Warn().Err(err).Msg("序列化告警事件失败")
+		return
+	}
+	if err := s.natsConn.Publish(FrontendAlertSubject, data); err != nil {
+		log.Warn().Err(err).Msg("发布告警事件失败")
+	}
+}
+
+// NewAlertService 创建告警服务（不持久化，不订阅 NATS）
 func NewAlertService() AlertService {
-	service := &alertService{
-		alerts:               make(map[string]*models.Alert),
-		alertRules:           make(map[string]*models.AlertRule),
-		notificationChannels: make(map[string]*models.NotificationChannel),
-	}
-
-	// 初始化一些默认数据
-	service.initializeDefaultData()
-
-	return service
+	return newAlertService(nil, nil)
 }
 
-// NewAlertServiceWithNATS 创建带NATS连接的告警服务
+// NewAlertServiceWithNATS 创建带 NATS 连接的告警服务（不持久化）
 func NewAlertServiceWithNATS(natsConn *nats.Conn) AlertService {
-	service := &alertService{
+	return newAlertService(natsConn, nil)
+}
+
+// NewAlertServiceWithStore 创建告警服务：store 不为 nil 时告警、通知渠道、告警规则保存到数据库，启动时加载
+func NewAlertServiceWithStore(natsConn *nats.Conn, store AlertRecordStore) AlertService {
+	return newAlertService(natsConn, store)
+}
+
+func newAlertService(natsConn *nats.Conn, store AlertRecordStore) *alertService {
+	s := &alertService{
 		alerts:               make(map[string]*models.Alert),
 		alertRules:           make(map[string]*models.AlertRule),
 		notificationChannels: make(map[string]*models.NotificationChannel),
-		alertSubscriber:      NewAlertSubscriber(natsConn),
+		natsConn:             natsConn,
+		dedupIndex:           make(map[string]string),
+		maxAlerts:            defaultMaxAlerts,
+		store:                store,
+		dirty:                make(map[string]bool),
 	}
-
-	// 初始化一些默认数据
-	service.initializeDefaultData()
-
-	// 启动NATS订阅器
-	if err := service.alertSubscriber.Start(); err != nil {
-		log.Error().Err(err).Msg("Failed to start alert subscriber")
+	// 以前启动时写入两个指向 example.com 的示例通知渠道和两条示例告警规则，现在不再生成
+	s.loadFromStore()
+	if store != nil {
+		s.flushCh = make(chan struct{}, 1)
+		s.flushStop = make(chan struct{})
+		s.flushDone = make(chan struct{})
+		go s.flushLoop()
 	}
-
-	return service
+	if natsConn != nil {
+		s.alertSubscriber = NewAlertSubscriber(natsConn)
+		if err := s.alertSubscriber.Start(); err != nil {
+			log.Error().Err(err).Msg("Failed to start alert subscriber")
+		}
+	}
+	return s
 }
 
-// initializeDefaultData 初始化默认数据
-func (s *alertService) initializeDefaultData() {
-	// 创建少量示例告警（演示用途）
-	alerts := []*models.Alert{
-		{
-			ID:          "demo-alert-001",
-			Title:       "系统启动完成",
-			Description: "IoT网关系统已成功启动，等待真实告警数据...",
-			Level:       "info",
-			Status:      "resolved",
-			Source:      "system",
-			CreatedAt:   time.Now().Add(-1 * time.Hour),
-			UpdatedAt:   time.Now().Add(-1 * time.Hour),
-			ResolvedAt:  &[]time.Time{time.Now().Add(-1 * time.Hour)}[0],
-			ResolvedBy:  "system",
-			Data: map[string]interface{}{
-				"startup_time": time.Now().Add(-1 * time.Hour),
-				"version":      "1.0.0",
-				"demo":         true,
-			},
-		},
-	}
+// SetNotifier 实现 AlertService
+func (s *alertService) SetNotifier(n AlertNotifier) {
+	s.mu.Lock()
+	s.notifier = n
+	s.mu.Unlock()
+}
 
-	for _, alert := range alerts {
-		s.alerts[alert.ID] = alert
+// notifyLocked 在后台发送通知（调用方持有锁；发送器会再次读取告警服务，必须异步调用）
+func (s *alertService) notifyLocked(alert *models.Alert, event string) {
+	if s.notifier == nil || alert == nil {
+		return
 	}
+	cp := *alert
+	n := s.notifier
+	go n.NotifyAlert(cp, event)
+}
 
-	// 创建一些示例告警规则
-	alertRules := []*models.AlertRule{
-		{
-			ID:          "rule-001",
-			Name:        "CPU使用率监控",
-			Description: "当CPU使用率超过阈值时触发告警",
-			Enabled:     true,
-			Level:       "warning",
-			Condition: &models.AlertCondition{
-				Type:     "threshold",
-				Field:    "cpu_usage",
-				Operator: "gt",
-				Value:    80.0,
-			},
-			NotificationChannels: []string{"channel-001", "channel-002"},
-			CreatedAt:            time.Now().Add(-24 * time.Hour),
-			UpdatedAt:            time.Now().Add(-24 * time.Hour),
-		},
-		{
-			ID:          "rule-002",
-			Name:        "设备离线检测",
-			Description: "当设备超过5分钟未上报数据时触发告警",
-			Enabled:     true,
-			Level:       "critical",
-			Condition: &models.AlertCondition{
-				Type:     "absence",
-				Field:    "last_seen",
-				Operator: "older_than",
-				Value:    "5m",
-			},
-			NotificationChannels: []string{"channel-001"},
-			CreatedAt:            time.Now().Add(-24 * time.Hour),
-			UpdatedAt:            time.Now().Add(-24 * time.Hour),
-		},
-	}
+// maxNotificationRecords 每条告警最多保留的通知记录数
+const maxNotificationRecords = 20
 
-	for _, rule := range alertRules {
-		s.alertRules[rule.ID] = rule
+// RecordNotification 实现 AlertService
+func (s *alertService) RecordNotification(alertID string, rec models.NotificationRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.alerts[alertID]
+	if !ok {
+		return
 	}
-
-	// 创建一些示例通知渠道
-	channels := []*models.NotificationChannel{
-		{
-			ID:      "channel-001",
-			Name:    "邮件通知",
-			Type:    "email",
-			Enabled: true,
-			Config: map[string]interface{}{
-				"recipients": []string{"admin@example.com", "ops@example.com"},
-				"smtp_host":  "smtp.example.com",
-				"smtp_port":  587,
-			},
-			CreatedAt: time.Now().Add(-24 * time.Hour),
-			UpdatedAt: time.Now().Add(-24 * time.Hour),
-		},
-		{
-			ID:      "channel-002",
-			Name:    "Webhook通知",
-			Type:    "webhook",
-			Enabled: true,
-			Config: map[string]interface{}{
-				"url":    "https://hooks.example.com/alerts",
-				"method": "POST",
-				"headers": map[string]string{
-					"Authorization": "Bearer token123",
-				},
-			},
-			CreatedAt: time.Now().Add(-24 * time.Hour),
-			UpdatedAt: time.Now().Add(-24 * time.Hour),
-		},
+	var list []interface{}
+	if existing, ok := a.Data["notifications"].([]interface{}); ok {
+		list = existing
 	}
-
-	for _, channel := range channels {
-		s.notificationChannels[channel.ID] = channel
+	list = append(list, rec)
+	if len(list) > maxNotificationRecords {
+		list = list[len(list)-maxNotificationRecords:]
 	}
+	data := make(map[string]interface{}, len(a.Data)+1)
+	for k, v := range a.Data {
+		data[k] = v
+	}
+	data["notifications"] = list
+	a.Data = data
+	s.markDirtyLocked(a.ID, false)
+	s.publishAlertEvent("alert_updated", a.ID, a)
 }
 
 // GetAlerts 获取告警列表
@@ -285,6 +314,34 @@ func (s *alertService) CreateAlert(req *models.AlertCreateRequest) (*models.Aler
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// 去重：同一键的告警尚未解决时合并到已有告警，不再新建（以前规则每次触发都新建一条，告警数持续增长）
+	if req.DedupKey != "" {
+		if id, ok := s.dedupIndex[req.DedupKey]; ok {
+			if existing, ok := s.alerts[id]; ok && existing.Status != "resolved" {
+				now := time.Now()
+				existing.Occurrences++
+				existing.LastOccurredAt = &now
+				existing.UpdatedAt = now
+				existing.Description = req.Description
+				// 数据更新为最新一次，但保留去重键和通知记录（以前整个覆盖，去重键丢失后
+				// 解决告警时清理不了索引，重启后也无法恢复合并）
+				merged := withDedupKey(req.Data, req.DedupKey)
+				if recs, ok := existing.Data["notifications"]; ok {
+					merged["notifications"] = recs
+				}
+				existing.Data = merged
+				if levelRank(req.Level) > levelRank(existing.Level) {
+					existing.Level = req.Level
+				}
+				s.markDirtyLocked(existing.ID, false)
+				s.publishAlertEvent("alert_updated", existing.ID, existing)
+				cp := *existing
+				return &cp, nil
+			}
+			delete(s.dedupIndex, req.DedupKey)
+		}
+	}
+
 	// 使用计数器确保ID唯一性，避免纳秒时间戳冲突
 	s.idCounter++
 	alert := &models.Alert{
@@ -299,13 +356,24 @@ func (s *alertService) CreateAlert(req *models.AlertCreateRequest) (*models.Aler
 		UpdatedAt:   time.Now(),
 	}
 
+	if req.DedupKey != "" {
+		now := alert.CreatedAt
+		alert.Occurrences = 1
+		alert.LastOccurredAt = &now
+		alert.Data = withDedupKey(alert.Data, req.DedupKey)
+		s.dedupIndex[req.DedupKey] = alert.ID
+	}
 	s.alerts[alert.ID] = alert
+	s.markDirtyLocked(alert.ID, false)
+	s.evictLocked()
 	log.Info().
 		Str("alert_id", alert.ID).
 		Str("level", alert.Level).
 		Str("source", alert.Source).
 		Str("title", alert.Title).
 		Msg("Alert created successfully")
+	s.publishAlertEvent("alert_created", alert.ID, alert)
+	s.notifyLocked(alert, "created")
 
 	cp := *alert
 	return &cp, nil
@@ -338,6 +406,8 @@ func (s *alertService) UpdateAlert(id string, req *models.AlertUpdateRequest) (*
 	}
 
 	alert.UpdatedAt = time.Now()
+	s.markDirtyLocked(alert.ID, false)
+	s.publishAlertEvent("alert_updated", alert.ID, alert)
 	cp := *alert
 	return &cp, nil
 }
@@ -350,7 +420,10 @@ func (s *alertService) DeleteAlert(id string) error {
 	if _, exists := s.alerts[id]; !exists {
 		return fmt.Errorf("告警未找到: %s", id)
 	}
+	s.dropDedupLocked(s.alerts[id])
 	delete(s.alerts, id)
+	s.markDirtyLocked(id, true)
+	s.publishAlertEvent("alert_deleted", id, nil)
 	return nil
 }
 
@@ -367,6 +440,8 @@ func (s *alertService) AcknowledgeAlert(id string, userID string, comment string
 		alert.AcknowledgedBy = userID
 		alert.AcknowledgedComment = comment
 		alert.UpdatedAt = now
+		s.markDirtyLocked(id, false)
+		s.publishAlertEvent("alert_updated", id, alert)
 		return nil
 	}
 
@@ -380,6 +455,7 @@ func (s *alertService) AcknowledgeAlert(id string, userID string, comment string
 			alert.AcknowledgedComment = comment
 			alert.UpdatedAt = now
 			s.alertSubscriber.GetAlertStore().UpdateAlert(alert)
+			s.publishAlertEvent("alert_updated", id, alert)
 			return nil
 		}
 	}
@@ -400,6 +476,10 @@ func (s *alertService) ResolveAlert(id string, userID string, comment string) er
 		alert.ResolvedBy = userID
 		alert.ResolvedComment = comment
 		alert.UpdatedAt = now
+		s.dropDedupLocked(alert) // 解决后再次触发应新建告警
+		s.markDirtyLocked(id, false)
+		s.publishAlertEvent("alert_resolved", id, alert)
+		s.notifyLocked(alert, "resolved")
 		return nil
 	}
 
@@ -413,11 +493,86 @@ func (s *alertService) ResolveAlert(id string, userID string, comment string) er
 			alert.ResolvedComment = comment
 			alert.UpdatedAt = now
 			s.alertSubscriber.GetAlertStore().UpdateAlert(alert)
+			s.publishAlertEvent("alert_resolved", id, alert)
 			return nil
 		}
 	}
 
 	return fmt.Errorf("告警未找到: %s", id)
+}
+
+// ResolveByDedupKey 解决去重键对应的未解决告警（规则引擎发布恢复事件时调用）
+func (s *alertService) ResolveByDedupKey(dedupKey, sourceAlertID, userID, comment string) (string, error) {
+	s.mu.RLock()
+	id, ok := s.dedupIndex[dedupKey]
+	if ok && sourceAlertID != "" {
+		if a := s.alerts[id]; a == nil || a.Data["source_alert_id"] != sourceAlertID {
+			ok = false
+		}
+	}
+	s.mu.RUnlock()
+	if !ok {
+		return "", nil
+	}
+	if err := s.ResolveAlert(id, userID, comment); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// dedupKeyField 去重键保存在告警 Data 中的字段名（删除/解决/淘汰时据此清理索引）
+const dedupKeyField = "dedup_key"
+
+func withDedupKey(data map[string]interface{}, key string) map[string]interface{} {
+	out := make(map[string]interface{}, len(data)+1)
+	for k, v := range data {
+		out[k] = v
+	}
+	out[dedupKeyField] = key
+	return out
+}
+
+// dropDedupLocked 告警解决或删除时移除其去重索引（调用方持有写锁）
+func (s *alertService) dropDedupLocked(alert *models.Alert) {
+	if alert == nil || alert.Data == nil {
+		return
+	}
+	key, _ := alert.Data[dedupKeyField].(string)
+	if key != "" && s.dedupIndex[key] == alert.ID {
+		delete(s.dedupIndex, key)
+	}
+}
+
+// evictLocked 告警数超过上限时淘汰到上限的 90%：先淘汰最早的已解决告警，仍超出时再淘汰最早的未解决告警
+// （调用方持有写锁）。一次淘汰一批，避免每次新建告警都扫描全部告警
+func (s *alertService) evictLocked() {
+	if s.maxAlerts <= 0 || len(s.alerts) <= s.maxAlerts {
+		return
+	}
+	target := s.maxAlerts * 9 / 10
+	list := make([]*models.Alert, 0, len(s.alerts))
+	for _, a := range s.alerts {
+		list = append(list, a)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		ri, rj := list[i].Status == "resolved", list[j].Status == "resolved"
+		if ri != rj {
+			return ri // 已解决的排在前面，先淘汰
+		}
+		return list[i].UpdatedAt.Before(list[j].UpdatedAt)
+	})
+	removed := 0
+	for _, a := range list {
+		if len(s.alerts) <= target {
+			break
+		}
+		s.dropDedupLocked(a)
+		delete(s.alerts, a.ID)
+		s.markDirtyLocked(a.ID, true)
+		removed++
+	}
+	log.Warn().Int("removed", removed).Int("remaining", len(s.alerts)).Int("max", s.maxAlerts).
+		Msg("告警数量超过上限，已淘汰最早的告警")
 }
 
 // GetAlertStats 获取告警统计（修复版本，提高准确性）
@@ -529,14 +684,8 @@ func (s *alertService) GetAlertStats() (*models.AlertStats, error) {
 			Msg("Alert included in statistics")
 	}
 
-	// 模拟最近趋势数据（最近7天）
-	for i := 6; i >= 0; i-- {
-		date := time.Now().AddDate(0, 0, -i)
-		stats.RecentTrends = append(stats.RecentTrends, models.AlertTrend{
-			Date:  date,
-			Count: 5 + i*2, // 模拟数据
-		})
-	}
+	// 最近 7 天每天新增的告警数（按创建时间，本地时区自然日）
+	stats.RecentTrends = recentAlertTrends(allAlerts, time.Now(), 7)
 
 	// 记录最终统计结果
 	log.Info().
@@ -551,12 +700,36 @@ func (s *alertService) GetAlertStats() (*models.AlertStats, error) {
 	return stats, nil
 }
 
+// recentAlertTrends 统计最近 days 天（含今天）每天创建的告警数，按日期升序
+func recentAlertTrends(alerts map[string]*models.Alert, now time.Time, days int) []models.AlertTrend {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	trends := make([]models.AlertTrend, days)
+	for i := range trends {
+		trends[i].Date = today.AddDate(0, 0, i-days+1)
+	}
+	start := trends[0].Date
+	for _, alert := range alerts {
+		created := alert.CreatedAt.In(now.Location())
+		if created.Before(start) {
+			continue
+		}
+		d := time.Date(created.Year(), created.Month(), created.Day(), 0, 0, 0, 0, now.Location())
+		idx := int(d.Sub(start).Hours()/24 + 0.5) // 夏令时日长不是 24 小时，四舍五入
+		if idx >= 0 && idx < days {
+			trends[idx].Count++
+		}
+	}
+	return trends
+}
+
 // GetAlertRules 获取告警规则列表
 func (s *alertService) GetAlertRules() ([]models.AlertRule, error) {
+	s.mu.RLock()
 	rules := make([]models.AlertRule, 0, len(s.alertRules))
 	for _, rule := range s.alertRules {
 		rules = append(rules, *rule)
 	}
+	s.mu.RUnlock()
 
 	sort.Slice(rules, func(i, j int) bool {
 		return rules[i].CreatedAt.After(rules[j].CreatedAt)
@@ -578,18 +751,25 @@ func (s *alertService) CreateAlertRule(req *models.AlertRuleCreateRequest) (*mod
 		CreatedAt:            time.Now(),
 		UpdatedAt:            time.Now(),
 	}
-
+	if err := s.saveConfigRecord(recordKindAlertRule, rule.ID, rule); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
 	s.alertRules[rule.ID] = rule
-	return rule, nil
+	s.mu.Unlock()
+	cp := *rule
+	return &cp, nil
 }
 
 // UpdateAlertRule 更新告警规则
 func (s *alertService) UpdateAlertRule(id string, req *models.AlertRuleUpdateRequest) (*models.AlertRule, error) {
-	rule, exists := s.alertRules[id]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, exists := s.alertRules[id]
 	if !exists {
 		return nil, fmt.Errorf("告警规则未找到: %s", id)
 	}
-
+	rule := *existing
 	if req.Name != "" {
 		rule.Name = req.Name
 	}
@@ -606,15 +786,24 @@ func (s *alertService) UpdateAlertRule(id string, req *models.AlertRuleUpdateReq
 	if req.NotificationChannels != nil {
 		rule.NotificationChannels = req.NotificationChannels
 	}
-
 	rule.UpdatedAt = time.Now()
-	return rule, nil
+	if err := s.saveConfigRecord(recordKindAlertRule, id, &rule); err != nil {
+		return nil, err
+	}
+	s.alertRules[id] = &rule
+	cp := rule
+	return &cp, nil
 }
 
 // DeleteAlertRule 删除告警规则
 func (s *alertService) DeleteAlertRule(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, exists := s.alertRules[id]; !exists {
 		return fmt.Errorf("告警规则未找到: %s", id)
+	}
+	if err := s.saveConfigRecord(recordKindAlertRule, id, nil); err != nil {
+		return err
 	}
 	delete(s.alertRules, id)
 	return nil
@@ -622,7 +811,9 @@ func (s *alertService) DeleteAlertRule(id string) error {
 
 // TestAlertRule 测试告警规则
 func (s *alertService) TestAlertRule(id string, data map[string]interface{}) (*models.AlertRuleTestResponse, error) {
+	s.mu.RLock()
 	rule, exists := s.alertRules[id]
+	s.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("告警规则未找到: %s", id)
 	}
@@ -671,43 +862,107 @@ func (s *alertService) TestAlertRule(id string, data map[string]interface{}) (*m
 	return response, nil
 }
 
-// GetNotificationChannels 获取通知渠道列表
+// notificationChannelTypes 支持的通知渠道类型
+var notificationChannelTypes = map[string]bool{"email": true, "webhook": true, "sms": true, "slack": true, "dingtalk": true}
+
+// maskedValue 敏感字段在 API 中的占位值；更新时传回该值表示沿用原值
+const maskedValue = "******"
+
+func isSecretKey(k string) bool {
+	k = strings.ToLower(k)
+	for _, s := range []string{"password", "secret", "token", "api_key", "apikey", "access_key"} {
+		if strings.Contains(k, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// maskChannel 返回隐藏了敏感字段的副本（通知渠道接口仅限管理员，但密码也不应原样返回给浏览器）
+func maskChannel(c *models.NotificationChannel) models.NotificationChannel {
+	cp := *c
+	cp.Config = make(map[string]interface{}, len(c.Config))
+	for k, v := range c.Config {
+		if s, ok := v.(string); ok && s != "" && isSecretKey(k) {
+			v = maskedValue
+		}
+		cp.Config[k] = v
+	}
+	return cp
+}
+
+func validateChannelSettings(typ, minLevel string) error {
+	if !notificationChannelTypes[typ] {
+		return fmt.Errorf("不支持的通知渠道类型: %s（可选 email、webhook、sms、slack、dingtalk）", typ)
+	}
+	if minLevel != "" && levelRank(minLevel) == 0 {
+		return fmt.Errorf("min_level 无效: %s（可选 info、warning、error、critical）", minLevel)
+	}
+	return nil
+}
+
+// GetNotificationChannels 获取通知渠道列表（敏感字段打码）
 func (s *alertService) GetNotificationChannels() ([]models.NotificationChannel, error) {
+	s.mu.RLock()
 	channels := make([]models.NotificationChannel, 0, len(s.notificationChannels))
 	for _, channel := range s.notificationChannels {
-		channels = append(channels, *channel)
+		channels = append(channels, maskChannel(channel))
 	}
+	s.mu.RUnlock()
+	sort.Slice(channels, func(i, j int) bool { return channels[i].CreatedAt.Before(channels[j].CreatedAt) })
+	return channels, nil
+}
 
-	sort.Slice(channels, func(i, j int) bool {
-		return channels[i].CreatedAt.After(channels[j].CreatedAt)
-	})
-
+// DeliveryChannels 实现 AlertService
+func (s *alertService) DeliveryChannels() ([]models.NotificationChannel, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	channels := make([]models.NotificationChannel, 0, len(s.notificationChannels))
+	for _, c := range s.notificationChannels {
+		channels = append(channels, *c)
+	}
 	return channels, nil
 }
 
 // CreateNotificationChannel 创建通知渠道
 func (s *alertService) CreateNotificationChannel(req *models.NotificationChannelCreateRequest) (*models.NotificationChannel, error) {
-	channel := &models.NotificationChannel{
-		ID:        newID("channel"),
-		Name:      req.Name,
-		Type:      req.Type,
-		Enabled:   req.Enabled,
-		Config:    req.Config,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+	if err := validateChannelSettings(req.Type, req.MinLevel); err != nil {
+		return nil, err
 	}
-
+	now := time.Now()
+	channel := &models.NotificationChannel{
+		ID:             newID("channel"),
+		Name:           req.Name,
+		Type:           req.Type,
+		Enabled:        req.Enabled,
+		Config:         req.Config,
+		MinLevel:       req.MinLevel,
+		NotifyResolved: req.NotifyResolved,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if channel.Config == nil {
+		channel.Config = map[string]interface{}{}
+	}
+	if err := s.saveConfigRecord(recordKindChannel, channel.ID, channel); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
 	s.notificationChannels[channel.ID] = channel
-	return channel, nil
+	s.mu.Unlock()
+	masked := maskChannel(channel)
+	return &masked, nil
 }
 
 // UpdateNotificationChannel 更新通知渠道
 func (s *alertService) UpdateNotificationChannel(id string, req *models.NotificationChannelUpdateRequest) (*models.NotificationChannel, error) {
-	channel, exists := s.notificationChannels[id]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, exists := s.notificationChannels[id]
 	if !exists {
 		return nil, fmt.Errorf("通知渠道未找到: %s", id)
 	}
-
+	channel := *existing
 	if req.Name != "" {
 		channel.Name = req.Name
 	}
@@ -716,48 +971,58 @@ func (s *alertService) UpdateNotificationChannel(id string, req *models.Notifica
 	}
 	channel.Enabled = req.Enabled
 	if req.Config != nil {
-		channel.Config = req.Config
+		cfg := make(map[string]interface{}, len(req.Config))
+		for k, v := range req.Config {
+			if v == maskedValue { // 打码的敏感字段沿用原值
+				v = existing.Config[k]
+			}
+			cfg[k] = v
+		}
+		channel.Config = cfg
 	}
-
+	if req.MinLevel != nil {
+		channel.MinLevel = *req.MinLevel
+	}
+	if req.NotifyResolved != nil {
+		channel.NotifyResolved = *req.NotifyResolved
+	}
+	if err := validateChannelSettings(channel.Type, channel.MinLevel); err != nil {
+		return nil, err
+	}
 	channel.UpdatedAt = time.Now()
-	return channel, nil
+	if err := s.saveConfigRecord(recordKindChannel, id, &channel); err != nil {
+		return nil, err
+	}
+	s.notificationChannels[id] = &channel
+	masked := maskChannel(&channel)
+	return &masked, nil
 }
 
 // DeleteNotificationChannel 删除通知渠道
 func (s *alertService) DeleteNotificationChannel(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, exists := s.notificationChannels[id]; !exists {
 		return fmt.Errorf("通知渠道未找到: %s", id)
+	}
+	if err := s.saveConfigRecord(recordKindChannel, id, nil); err != nil {
+		return err
 	}
 	delete(s.notificationChannels, id)
 	return nil
 }
 
-// TestNotificationChannel 测试通知渠道
+// TestNotificationChannel 向渠道发送一条测试通知（以前只打印日志并返回成功，配置错误也显示"测试成功"）
 func (s *alertService) TestNotificationChannel(id string) error {
-	channel, exists := s.notificationChannels[id]
+	s.mu.RLock()
+	_, exists := s.notificationChannels[id]
+	n := s.notifier
+	s.mu.RUnlock()
 	if !exists {
 		return fmt.Errorf("通知渠道未找到: %s", id)
 	}
-
-	if !channel.Enabled {
-		return fmt.Errorf("通知渠道已禁用")
+	if n == nil {
+		return fmt.Errorf("通知服务未启用")
 	}
-
-	// 这里应该实际发送测试通知
-	// 当前只是模拟成功
-	switch channel.Type {
-	case "email":
-		// 模拟邮件发送
-		fmt.Printf("发送测试邮件到 %v\n", channel.Config["recipients"])
-	case "webhook":
-		// 模拟webhook调用
-		fmt.Printf("发送测试webhook到 %v\n", channel.Config["url"])
-	case "sms":
-		// 模拟短信发送
-		fmt.Printf("发送测试短信到 %v\n", channel.Config["phone_numbers"])
-	default:
-		return fmt.Errorf("不支持的通知类型: %s", channel.Type)
-	}
-
-	return nil
+	return n.TestChannel(id)
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useCallback } from 'react';
+import React, { useMemo, useRef, useCallback, useEffect, useState } from 'react';
 import {
   Form,
   Select,
@@ -23,11 +23,14 @@ import {
   ForwardOutlined,
   FunctionOutlined,
   QuestionCircleOutlined,
-  SwapOutlined
+  SwapOutlined,
+  ControlOutlined
 } from '@ant-design/icons';
 import type { Action } from '../types/rule';
+import { alertService } from '../services/alertService';
 
 import { cfgString, cfgNumber, cfgOptNumber, cfgObject } from '../utils/ruleData';
+import { defaultLiteral, literalKind, setResetValue, setWriteValueSource, writeValueSource, type LiteralKind, type WriteValueSource } from '../utils/control';
 const { Option } = Select;
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -46,6 +49,18 @@ interface ActionConfig {
 }
 
 const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
+  // Web 端配置的通知渠道（告警动作的 notify 选项）。读取渠道列表需要管理员权限，失败时允许直接输入渠道名称
+  const [channelOptions, setChannelOptions] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    alertService.getNotificationChannels()
+      .then((list) => {
+        if (!cancelled) setChannelOptions(list.map((c) => ({ value: c.name, label: `${c.name}（${c.type}）` })));
+      })
+      .catch(() => { /* 非管理员：手动输入渠道名称 */ });
+    return () => { cancelled = true; };
+  }, []);
+
   // 使用ref来避免无限循环
   const lastValueRef = useRef<Action[] | undefined>();
   const actionsRef = useRef<ActionConfig[]>([]);
@@ -168,6 +183,12 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
       label: '数据转发', 
       icon: <ForwardOutlined style={{ color: '#fa8c16' }} />,
       description: '转发到外部系统'
+    },
+    {
+      value: 'write',
+      label: '写入设备',
+      icon: <ControlOutlined style={{ color: '#eb2f96' }} />,
+      description: '把值写入设备（联动控制）'
     }
   ];
 
@@ -221,24 +242,108 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
     onChange?.(newActionsForCallback);
   }, [currentActions, onChange, convertToCallbackFormat]);
 
+  // 整体替换某个动作的配置（写入动作切换值来源时需要同时删除其他字段）
+  const replaceActionConfig = useCallback((index: number, config: Record<string, unknown>) => {
+    const newActions = [...currentActions];
+    newActions[index] = { ...newActions[index], config };
+    actionsRef.current = newActions;
+    onChange?.(convertToCallbackFormat(newActions));
+  }, [currentActions, onChange, convertToCallbackFormat]);
+
+  // 固定值编辑器：按值的类型显示开关、数字框或文本框，类型可以切换
+  const renderLiteralInput = (value: unknown, onValue: (v: unknown) => void) => {
+    const kind = literalKind(value);
+    return (
+      <Space>
+        <Select<LiteralKind> value={kind} style={{ width: 90 }} onChange={(k) => onValue(defaultLiteral(k))}>
+          <Option value="bool">开关</Option>
+          <Option value="number">数值</Option>
+          <Option value="string">文本</Option>
+        </Select>
+        {kind === 'bool' && (
+          <Switch checkedChildren="开" unCheckedChildren="关" checked={value === true} onChange={(v) => onValue(v)} />
+        )}
+        {kind === 'number' && (
+          <InputNumber style={{ width: 160 }} value={typeof value === 'number' ? value : 0} onChange={(v) => onValue(v ?? 0)} />
+        )}
+        {kind === 'string' && (
+          <Input style={{ width: 200 }} value={typeof value === 'string' ? value : ''} onChange={(e) => onValue(e.target.value)} />
+        )}
+      </Space>
+    );
+  };
+
+  // 渲染写入设备配置
+  const renderWriteConfig = (action: ActionConfig, index: number) => {
+    const cfg = action.config as Record<string, unknown>;
+    const source = writeValueSource(cfg);
+    const hasReset = 'reset_value' in cfg;
+    return (
+      <div>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+          只能写入适配器配置中标记为 writable 的数据点。写入在后台执行，默认只在要写入的值变化时才写。
+        </Text>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item label="目标设备" required tooltip="可以用 {{device_id}} 表示触发规则的设备">
+              <Input placeholder="fan_1" value={cfgString(cfg.device_id)} onChange={(e) => updateActionConfig(index, 'device_id', e.target.value)} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="目标数据点" required tooltip="可以用 {{key}} 表示触发规则的数据点">
+              <Input placeholder="on" value={cfgString(cfg.key)} onChange={(e) => updateActionConfig(index, 'key', e.target.value)} />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Form.Item label="写入值">
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Select<WriteValueSource> value={source} style={{ width: 200 }} onChange={(v) => replaceActionConfig(index, setWriteValueSource(cfg, v))}>
+              <Option value="value">固定值</Option>
+              <Option value="expression">表达式</Option>
+              <Option value="point">触发数据点的值</Option>
+            </Select>
+            {source === 'value' && renderLiteralInput(cfg.value, (v) => updateActionConfig(index, 'value', v))}
+            {source === 'expression' && (
+              <Input placeholder="value * 0.5" value={cfgString(cfg.value_expression)}
+                onChange={(e) => updateActionConfig(index, 'value_expression', e.target.value)} />
+            )}
+          </Space>
+        </Form.Item>
+        <Form.Item label="规则不满足时写入恢复值" tooltip="例如：温度超过 80 打开风扇，回落后关闭">
+          <Space>
+            <Switch checked={hasReset} onChange={(on) => replaceActionConfig(index, setResetValue(cfg, on ? false : undefined))} />
+            {hasReset && renderLiteralInput(cfg.reset_value, (v) => updateActionConfig(index, 'reset_value', v))}
+          </Space>
+        </Form.Item>
+        <Row gutter={16}>
+          <Col span={8}>
+            <Form.Item label="仅在值变化时写入" tooltip="关闭后每次规则匹配都会写入">
+              <Switch checked={cfg.on_change !== false} onChange={(v) => updateActionConfig(index, 'on_change', v)} />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item label="最小写入间隔" tooltip="同一目标两次写入的最短间隔，例如 10s；留空不限制">
+              <Input placeholder="10s" value={cfgString(cfg.throttle)} onChange={(e) => updateActionConfig(index, 'throttle', e.target.value)} />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item label="适配器" tooltip="多个适配器有同名数据点时才需要填写">
+              <Input placeholder="可选" value={cfgString(cfg.adapter)} onChange={(e) => updateActionConfig(index, 'adapter', e.target.value)} />
+            </Form.Item>
+          </Col>
+        </Row>
+      </div>
+    );
+  };
+
   // 渲染告警配置
   const renderAlertConfig = (action: ActionConfig, index: number) => {
-    // 处理通知渠道的兼容性：支持两种格式
-    // 格式1: ["console", "webhook"] (简单数组)
-    // 格式2: [{"type": "console"}, {"type": "webhook", "config": {...}}] (对象数组)
-    let channelsValue = [];
-    if (action.config.channels) {
-      if (Array.isArray(action.config.channels)) {
-        channelsValue = action.config.channels.map(channel => {
-          if (typeof channel === 'string') {
-            return channel; // 简单字符串格式
-          } else if (typeof channel === 'object' && channel.type) {
-            return channel.type; // 对象格式，提取type字段
-          }
-          return channel;
-        });
-      }
-    }
+    // 规则引擎直接发送的渠道（channels）：带配置的对象写法只能在 JSON 中编辑，这里只显示数量，不修改
+    const ruleChannels = Array.isArray(action.config.channels) ? action.config.channels : [];
+    const configuredChannels = ruleChannels.filter((c) => typeof c === 'object' && c !== null);
+    const notifyValue = Array.isArray(action.config.notify)
+      ? (action.config.notify as unknown[]).map(String)
+      : typeof action.config.notify === 'string' && action.config.notify ? [action.config.notify] : [];
 
     return (
       <div>
@@ -266,6 +371,25 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
             </Form.Item>
           </Col>
         </Row>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item label="持续时间" tooltip="条件需要持续成立多久才告警，如 30s、5m；留空表示立即告警">
+              <Input
+                placeholder="如 30s, 5m"
+                value={cfgString(action.config.for, '')}
+                onChange={(e) => updateActionConfig(index, 'for', e.target.value)}
+              />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="恢复后自动解决" tooltip="开启后每次异常只告警一次，数据恢复正常时自动解决告警">
+              <Switch
+                checked={action.config.resolve_on_recover === true}
+                onChange={(checked) => updateActionConfig(index, 'resolve_on_recover', checked)}
+              />
+            </Form.Item>
+          </Col>
+        </Row>
         <Form.Item label="告警消息">
           <TextArea
             rows={2}
@@ -274,19 +398,23 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
             onChange={(e) => updateActionConfig(index, 'message', e.target.value)}
           />
         </Form.Item>
-        <Form.Item label="通知渠道">
+        <Form.Item
+          label="通知渠道"
+          tooltip="在“告警管理 → 通知渠道”中配置的渠道（邮件、短信、钉钉、Webhook 等），告警产生时发送。渠道本身设置了自动通知级别时，不选也会收到"
+        >
           <Select
-            mode="multiple"
-            placeholder="选择通知渠道"
-            value={channelsValue}
-            onChange={(value) => updateActionConfig(index, 'channels', value)}
-          >
-            <Option key="console" value="console">控制台</Option>
-            <Option key="webhook" value="webhook">Webhook</Option>
-            <Option key="email" value="email">邮件</Option>
-            <Option key="sms" value="sms">短信</Option>
-          </Select>
+            mode="tags"
+            placeholder="选择或输入通知渠道名称"
+            value={notifyValue}
+            options={channelOptions}
+            onChange={(value: string[]) => updateActionConfig(index, 'notify', value.length ? value : undefined)}
+          />
         </Form.Item>
+        {configuredChannels.length > 0 && (
+          <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            此告警另外配置了 {configuredChannels.length} 个规则级渠道（channels），请在规则 JSON 中编辑。
+          </Text>
+        )}
         
         {renderAddTagsInput(action, index, "告警标签")}
       </div>
@@ -1421,6 +1549,8 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
         return renderAggregateConfig(action, index);
       case 'forward':
         return renderForwardConfig(action, index);
+      case 'write':
+        return renderWriteConfig(action, index);
       default:
         return <div>请选择动作类型</div>;
     }
@@ -1508,6 +1638,9 @@ const ActionForm: React.FC<ActionFormProps> = ({ value, onChange }) => {
                             batch_size: 1,
                             timeout: '30s'
                           };
+                          break;
+                        case 'write':
+                          defaultConfig = { device_id: '', key: '', value: true, on_change: true };
                           break;
                         default:
                           defaultConfig = {};

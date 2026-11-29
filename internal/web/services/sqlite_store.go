@@ -144,6 +144,11 @@ func (s *SQLiteStore) initDatabase() error {
 		return err
 	}
 
+	// 告警、通知渠道、告警规则（告警服务的持久化）
+	if err := s.initAlertRecordTable(); err != nil {
+		return err
+	}
+
 	// 检查是否需要创建默认管理员用户
 	var count int
 	err = s.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)

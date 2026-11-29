@@ -336,6 +336,8 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		}
 		// 传递Runtime连接到规则引擎服务
 		ruleEngineService.SetRuntime(rt)
+		// 写入动作通过插件管理器写设备（不经过 NATS，不需要开启 gateway.commands）
+		ruleEngineService.SetPointWriter(pluginManager)
 		// 注册完整的动作处理器（filter/transform/forward/aggregate），必须在服务启动前完成
 		handlerOpts := actions.HandlerOptions{}
 		// 聚合窗口状态持久化（默认开启，需要 JetStream）：重启后恢复，长时间窗口的统计不被打断
@@ -406,12 +408,16 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		}()
 	}
 
-	// watch config
-	// 先注册回调再启动监听（WatchConfig 的协程会读取回调，顺序反过来存在数据竞争）
-	v.OnConfigChange(func(e fsnotify.Event) {
-		log.Info().Str("file", e.Name).Msg("config changed (todo: hot reload)")
-	})
-	v.WatchConfig()
+	// 监听配置文件：目前只提示变更，适配器/连接器配置请在 Web 插件页面修改（会重启对应实例），
+	// 其他配置需要重启网关。不支持文件监控的系统可设置 gateway.hot_reload.enabled: false
+	v.SetDefault("gateway.hot_reload.enabled", true)
+	if v.GetBool("gateway.hot_reload.enabled") {
+		// 先注册回调再启动监听（WatchConfig 的协程会读取回调，顺序反过来存在数据竞争）
+		v.OnConfigChange(func(e fsnotify.Event) {
+			log.Warn().Str("file", e.Name).Msg("配置文件已修改：需要重启网关才会生效（适配器/连接器可在 Web 插件页面修改并重启实例）")
+		})
+		v.WatchConfig()
+	}
 
 	return rt, nil
 }

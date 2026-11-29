@@ -17,7 +17,7 @@ func TestAggregateOutputKeyTemplate(t *testing.T) {
 	p := model.NewPoint("humidity", "temp_sensor_01", 50.0, model.TypeFloat)
 	res := &AggregateResult{DeviceID: p.DeviceID, Key: p.Key, Functions: map[string]interface{}{"avg": 50.0}, Count: 1}
 	action := &Action{Type: "aggregate", Config: map[string]interface{}{"output_key": "{{.Key}}_stats", "forward": true, "functions": []interface{}{"avg"}}}
-	if err := s.handleAggregateResult(res, p, &Rule{ID: "r"}, action); err != nil {
+	if _, err := s.handleAggregateResult(res, p, &Rule{ID: "r"}, action); err != nil {
 		t.Fatal(err)
 	}
 	msg, err := sub.NextMsg(3 * time.Second)

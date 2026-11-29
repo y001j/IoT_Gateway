@@ -1,644 +1,284 @@
-# IoT Gateway - Intelligent IoT Data Gateway Platform
+# IoT Gateway
 
 <div align="center">
 
 ![IoT Gateway Logo](web/frontend/public/logo.svg)
 
-**High-performance, scalable IoT data processing and management platform**
+**An IoT data gateway built on NATS for collecting, processing and forwarding device data, with a web console**
 
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue.svg)](https://golang.org)
 [![React Version](https://img.shields.io/badge/React-18+-blue.svg)](https://reactjs.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg)](#)
 
-**📖 Language Versions | 语言版本**: 
-[🇺🇸 English](README_EN.md) | [🇨🇳 中文](README.md)
+**📖 Language Versions**: [🇨🇳 中文](README.md) | [🇺🇸 English](README_EN.md)
 
-[Features](#features) • [Quick Start](#quick-start) • [Documentation](#documentation) • [Contributing](#contributing)
+[Features](#features) • [Quick Start](#quick-start) • [Deployment](#deployment) • [Documentation](#documentation) • [Development](#development)
 
 </div>
 
-## 📋 Overview
+## Overview
 
-**Maien IoT Gateway** is a high-performance IoT data gateway platform built on a revolutionary high-speed data bus architecture, specifically designed for collecting and preprocessing large-scale device data. It provides a complete solution for data collection, processing, routing, and management, supporting multiple communication protocols and data formats.
+IoT Gateway is an edge data gateway written in Go. It collects data from Modbus, MQTT, HTTP and other sources, processes it with a rule engine (filter, transform, aggregate, alert, control devices), and writes the results to InfluxDB, Redis, MQTT and other targets. NATS (embedded by default, with JetStream) is used as the internal message bus, so the gateway runs as a single binary and can be cross-compiled for ARM devices.
 
-### 🎯 Key Advantages
+The detailed documentation under `docs/` is written in Chinese.
 
-- **🚀 High Performance**: Built with Go, supports millions of device connections
-- **🔧 Plugin Architecture**: Flexible plugin system with custom adapters and processors
-- **⚡ Real-time Processing**: NATS-based high-speed message bus with millisecond processing
-- **🧠 Intelligent Rules**: Powerful rule engine with 28 aggregation functions and complex data types
-- **📊 Visualization**: Modern web interface with real-time monitoring and management
-- **🔒 Enterprise-ready**: Complete authentication, authorization, and audit capabilities
+## Features
 
-## ✨ Features
+### Data collection (southbound adapters)
+- **Modbus TCP/RTU**: multiple slaves on one bus, bit fields, strings, per-register poll intervals, per-slave fault isolation, writes (control)
+- **MQTT subscription**, **HTTP polling**, **simulators** (numeric values and composite data such as GPS, vectors, colors, arrays)
+- **Embedded MQTT**: devices can publish directly to the gateway (`gateway.mqtt.enabled`)
+- **External plugins**: other protocols as separate processes via the ISP protocol
 
-### 📡 Data Collection
-- **Multi-protocol Support**: Modbus, MQTT, HTTP, WebSocket, and more
-- **Device Management**: Auto-discovery, status monitoring, fault detection
-- **Data Validation**: Real-time data quality checks and anomaly handling
-- **Caching Mechanism**: Smart caching strategies for improved data processing
+### Processing (rule engine)
+- Conditions: field comparisons, regex, AND/OR/NOT, expressions (math, string, time and vector functions)
+- Actions: alert (throttle, duration, auto-resolve), transform, filter, aggregate (26 functions, time/count windows, persisted state), forward, **write to device**; per-action timeout, retry and async execution
+- Rule files are hot-reloaded and validated on save; a rule index narrows candidate rules by device and key
 
-### 🔄 Data Processing
-- **Rule Engine**: Real-time data filtering, transformation, and aggregation
-- **Complex Data Types**: Support for arrays, vectors, GPS, colors, and more
-- **28 Aggregation Functions**: Statistical analysis, percentiles, anomaly detection
-- **Stream Processing**: High-throughput data stream processing
+### Output (northbound sinks)
+- InfluxDB, Redis, MQTT, NATS JetStream, WebSocket, console
+- Each sink has its own dispatch queue, so a slow sink does not affect the others
+- Sinks can subscribe to rule results and alerts, and filter by device and key
+- **Store and forward**: data is written to local JetStream first and replayed in order when the target comes back
 
-### 📤 Data Output
-- **Multi-target Routing**: InfluxDB, Redis, MQTT, WebSocket, and more
-- **Format Conversion**: JSON, CSV, Protocol Buffers, etc.
-- **Batch Processing**: Configurable batch sizes and buffering strategies
-- **Fault Tolerance**: Automatic retry and failover mechanisms
+### Web console
+- Dashboard, connection monitoring, plugin management (start/stop, edit configuration online), rule management (form editor), alerts, history query and CSV export, device control
+- Alerts persisted in SQLite, automatic notifications by level to email, SMS, DingTalk, Slack and webhooks, with a delivery record for each notification
+- JWT authentication, roles (viewer / operator / admin), login lockout
 
-### 🎛️ Management Interface
-- **Real-time Monitoring**: Device status, data throughput, system performance
-- **Rule Management**: Visual rule editor with complex conditions and actions
-- **Plugin Management**: Dynamic loading, configuration, and monitoring of plugins
-- **System Settings**: User management, access control, audit logs
+## Quick Start
 
-## 🚀 Quick Start
+Requires Go 1.24+ and Node.js 18+. No separate NATS installation is needed.
 
-### Prerequisites
-
-- **Go**: 1.24 or higher
-- **Node.js**: 18 or higher
-- **NATS Server**: 2.9+ (optional, embedded mode supported)
-
-### Installation
-
-#### 1. Clone Repository
 ```bash
 git clone https://github.com/y001j/IoT_Gateway.git
 cd IoT_Gateway
+
+# Start the gateway (the bundled config.yaml enables simulators, so data flows immediately)
+go run ./cmd/gateway -config config.yaml
+
+# In another terminal, start the web console (dev mode, proxies /api to 8081)
+cd web/frontend && npm install && npm run dev
 ```
 
-#### 2. Build Backend
-```bash
-# Download dependencies
-go mod download
+Open http://localhost:3000 and log in as `admin`. The initial password comes from the `IOT_GATEWAY_ADMIN_PASSWORD` environment variable; if it is not set, a random password is generated and written to `data/initial_admin_password`.
 
-# Build gateway
-go build -o bin/gateway cmd/gateway/main.go
+| Port | Purpose |
+|---|---|
+| 8080 | `/health`, `/metrics` (`?format=text` for Prometheus), `/info`, `/storage` |
+| 8081 | Web API `/api/v1/...`, WebSocket `/api/v1/ws/realtime` |
+| 4222 | Embedded NATS (falls back to 14222 if the port is taken) |
+| 1883 | Embedded MQTT (`gateway.mqtt.enabled`, off by default) |
 
-# Build web server (optional)
-go build -o bin/server cmd/server/main.go
-```
+## Configuration
 
-#### 3. Build Frontend
-```bash
-cd web/frontend
-npm install
-npm run build
-```
+Everything is in one `config.yaml`; the file in the repository root is a complete example:
 
-#### 4. Configuration
-```bash
-# Copy example configuration
-cp config.yaml config.yaml
-
-# Edit configuration
-nano config.yaml
-```
-
-#### 5. Start Services
-```bash
-# Start gateway
-./bin/gateway -config config.yaml
-
-# Or run in development mode
-go run cmd/gateway/main.go -config config.yaml
-```
-
-Access the management interface at `http://localhost:8081`.
-
-### Docker Deployment
-```bash
-# Build image
-docker build -t iot-gateway .
-
-# Run container
-docker run -d \
-  --name iot-gateway \
-  -p 8080:8080 \
-  -p 8081:8081 \
-  -v $(pwd)/config.yaml:/app/config.yaml \
-  iot-gateway
-```
-
-## 📖 Configuration
-
-### Basic Configuration
 ```yaml
 gateway:
   name: "IoT Gateway"
   log_level: "info"
   http_port: 8080
-  nats_url: "embedded"  # or "nats://localhost:4222"
-  
-# Southbound adapters (data sources)
+  nats_url: "embedded"           # or an external NATS: "nats://host:4222"
+
 southbound:
   adapters:
-    - name: "modbus_devices"
+    - name: "plc_line1"
       type: "modbus"
       config:
         host: "192.168.1.100"
         port: 502
-        
-# Northbound sinks (data destinations)
+        slave_id: 1
+        interval: "2s"
+        registers:
+          - { address: 0, type: "holding_register", data_type: "float32", device_id: "plc_line1", key: "temperature" }
+
 northbound:
   sinks:
-    - name: "influxdb_storage"
+    - name: "influx"
       type: "influxdb"
-      config:
+      params:
         url: "http://localhost:8086"
-        database: "iot_data"
-        
-# Rule engine
+        org: "my-org"
+        bucket: "iot"
+        token: "..."
+
 rule_engine:
   enabled: true
   rules_dir: "./rules"
+
+web_ui:
+  enabled: true
+  port: 8081
 ```
 
-### Rule Example
+Changes to the configuration file take effect after a restart; adapter and sink configurations can be edited online on the plugin page.
+
+A rule (JSON files in `rules/`, loaded automatically when saved):
+
 ```json
 {
   "id": "temperature_alert",
-  "name": "Temperature Alert Rule",
+  "name": "High temperature",
   "enabled": true,
   "conditions": {
-    "type": "and",
     "and": [
-      {
-        "field": "key",
-        "operator": "eq",
-        "value": "temperature"
-      },
-      {
-        "field": "value",
-        "operator": "gt",
-        "value": 40
-      }
+      {"field": "key", "operator": "eq", "value": "temperature"},
+      {"field": "value", "operator": "gt", "value": 40}
     ]
   },
   "actions": [
-    {
-      "type": "alert",
-      "config": {
-        "level": "warning",
-        "message": "Device {{.DeviceID}} temperature too high: {{.Value}}°C"
-      }
-    }
+    {"type": "alert", "config": {"level": "warning", "message": "Device {{.DeviceID}} temperature too high: {{.Value}}°C", "throttle": "5m"}}
   ]
 }
 ```
 
-## 🏗️ Architecture
-
-### System Architecture
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   IoT Devices   │    │ Data Collection │    │ Data Processing │
-│                 │────│                 │────│                 │
-│ • Modbus       │    │ • Protocol      │    │ • Rule Engine   │
-│ • MQTT         │    │   Adapters      │    │ • Data          │
-│ • HTTP         │    │ • Data          │    │   Transformation│
-│                 │    │   Validation    │    │ • Aggregation   │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-                                    │
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Data Storage  │    │   NATS Message  │    │ Application     │
-│                 │────│      Bus        │────│   Services      │
-│ • InfluxDB     │    │ • Pub/Sub       │    │ • Web API       │
-│ • Redis        │    │ • Stream        │    │ • WebSocket     │
-│ • MQTT Broker  │    │   Processing    │    │ • Management UI │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
+## Architecture
 
 ```
+ Devices ──► Southbound adapters ──► Plugin manager pipeline ──┬──► Northbound sinks (one queue each) ──► InfluxDB / Redis / MQTT ...
+ (Modbus/MQTT/HTTP)                                            │
+                                                               ├──► Local storage IOT_RAW (store and forward, history)
+                                                               │
+                                                               └──► NATS iot.data.<device>.<key>
+                                                                            │
+                                                                            ▼
+                                                                       Rule engine ──► alert / transform / aggregate / forward ──► NATS ──► sinks, web
+                                                                            └──► write to device (via plugin manager)
+ Web service (8081): REST API, WebSocket push, alerts, device control
+```
+
 ![dataarch.png](dataarch.png)
 
-### Core Components
+By default a sink only receives raw collected data. To send rule results or alerts to a sink, configure `subscriptions` on it (for example `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`) and optionally a `filter` by device and key.
 
-#### 1. Runtime Engine (`internal/core/runtime.go`)
-- Service orchestration and lifecycle management
-- NATS message bus integration
-- Configuration hot-reload
+## Deployment
 
-#### 2. Plugin Manager (`internal/plugin/`)
-- Dynamic plugin loading
-- Plugin lifecycle management
-- ISP (IoT Service Protocol) support
+### Build
 
-#### 3. Rule Engine (`internal/rules/`)
-- Event-driven data processing
-- 28 aggregation functions
-- Complex data type support
-
-#### 4. Southbound Adapters (`internal/southbound/`)
-- Modbus TCP/RTU
-- MQTT subscription
-- HTTP polling
-- Mock data generation
-
-#### 5. Northbound Sinks (`internal/northbound/`)
-- InfluxDB time-series database
-- Redis caching
-- MQTT publishing
-- WebSocket real-time streaming
-
-## 🔧 Development Guide
-
-### Adding New Adapters
-```go
-// 1. Implement Adapter interface
-type MyAdapter struct {
-    name string
-    config map[string]interface{}
-}
-
-func (a *MyAdapter) Start() error {
-    // Start logic
-    return nil
-}
-
-func (a *MyAdapter) Stop() error {
-    // Stop logic
-    return nil
-}
-
-func (a *MyAdapter) GetData() <-chan model.Point {
-    // Return data channel
-    return a.dataChan
-}
-
-// 2. Register adapter
-func init() {
-    southbound.RegisterAdapter("my_adapter", func() southbound.Adapter {
-        return &MyAdapter{}
-    })
-}
-```
-
-### Adding New Rule Actions
-```go
-// 1. Implement ActionHandler interface
-type MyActionHandler struct{}
-
-func (h *MyActionHandler) Name() string {
-    return "my_action"
-}
-
-func (h *MyActionHandler) Execute(ctx context.Context, point model.Point, rule *rules.Rule, config map[string]interface{}) (*rules.ActionResult, error) {
-    // Action execution logic
-    return &rules.ActionResult{
-        Type:    "my_action",
-        Success: true,
-    }, nil
-}
-
-// 2. Register action handler
-func init() {
-    rules.RegisterActionHandler("my_action", &MyActionHandler{})
-}
-```
-
-### Aggregation Functions
-Currently supports 28 aggregation functions:
-- **Basic Statistics**: count, sum, avg, min, max, stddev, variance, median
-- **Percentiles**: p25, p50, p75, p90, p95, p99
-- **Data Quality**: null_rate, completeness, outlier_count
-- **Change Detection**: change, change_rate, volatility, cv
-- **Threshold Monitoring**: above_count, below_count, in_range_count
-
-### Frontend Development
-```typescript
-// Create new rule editor component
-interface MyRuleEditorProps {
-  visible: boolean;
-  rule: Rule;
-  onSave: (ruleData: Partial<Rule>) => Promise<void>;
-  onClose: () => void;
-}
-
-const MyRuleEditor: React.FC<MyRuleEditorProps> = ({
-  visible,
-  rule,
-  onSave,
-  onClose
-}) => {
-  // Component implementation
-  return (
-    <Modal
-      title="Custom Rule Editor"
-      open={visible}
-      onCancel={onClose}
-      // ... other props
-    >
-      {/* Editor content */}
-    </Modal>
-  );
-};
-```
-
-## 📊 Performance Tuning
-
-### System Optimization
-
-1. **NATS Configuration**
-```yaml
-gateway:
-  nats_url: "nats://localhost:4222"
-  nats_options:
-    max_payload: 1048576
-    max_pending: 65536
-```
-
-2. **Rule Engine Optimization**
-```yaml
-rule_engine:
-  worker_pool_size: 10
-  buffer_size: 10000
-  batch_size: 100
-```
-
-3. **Memory Management**
-```yaml
-gateway:
-  gc_percent: 100
-  memory_limit: "2GB"
-```
-
-### Monitoring Metrics
-
-- **System Metrics**: CPU, memory, disk usage
-- **Business Metrics**: Data processing rate, error rate, latency
-- **Connection Metrics**: Device connections, message throughput
-
-## 🧪 Testing
-
-### Running Tests
 ```bash
-# Unit tests
-go test ./...
+go build -o bin/gateway ./cmd/gateway
+./bin/gateway -config config.yaml
 
-# Integration tests
-go test -tags=integration ./...
-
-# Benchmarks
-go test -bench=. ./internal/rules/...
-
-# Frontend tests
-cd web/frontend
-npm test
+# ARM (output in bin/arm/)
+./build-arm.sh
 ```
 
-### Test Coverage
+### Serving the web console
+
+The gateway process only serves the API; it does not host the frontend. Build the frontend and serve it with Nginx (or any web server), proxying the API to the gateway:
+
 ```bash
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out -o coverage.html
+cd web/frontend && npm install && npm run build   # output in web/frontend/dist
 ```
 
-## 🔌 Embedded Systems Support
+```nginx
+server {
+    listen 80;
+    root /opt/iot-gateway/web/frontend/dist;
 
-IoT Gateway has been specially optimized for embedded systems and fully supports running on resource-constrained ARM devices.
+    location / {
+        try_files $uri /index.html;            # single-page app
+    }
+    location ~ ^/(api|health|metrics) {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;     # WebSocket (/api/v1/ws/realtime)
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+    }
+}
+```
 
-### Supported Architectures
+No CORS configuration is needed when the frontend and the API share an origin; otherwise list the frontend origin in `web_ui.cors.allowed_origins`.
 
-- **32-bit ARM Systems**: ARMv5, ARMv6, ARMv7 (armhf)
-- **64-bit ARM Systems**: ARM64 (aarch64)
-- **x86 Architectures**: AMD64, 386 (compatibility support)
+### Docker
 
-### Memory Alignment Optimization
-
-For the special requirements of 32-bit ARM architectures, we have fixed all 64-bit integer memory alignment issues:
-- All structs containing `int64` and `uint64` fields have been reordered
-- Atomic operation variables are correctly aligned to 8-byte boundaries
-- Ensures stable operation on ARMv5/ARMv6/ARMv7 platforms
-
-### Cross-Compilation Scripts
-
-#### ARM64 (64-bit ARM)
 ```bash
-# Compile Gateway main program
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-w -s" -o bin/gateway-arm64 cmd/gateway/main.go
-
-# Compile Web server (optional)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-w -s" -o bin/server-arm64 cmd/server/main.go
+docker build -t iot-gateway .
+docker run -d --name iot-gateway -p 8080:8080 -p 8081:8081 \
+  -v $(pwd)/config.yaml:/app/config.yaml -v $(pwd)/data:/app/data \
+  -e IOT_GATEWAY_ADMIN_PASSWORD='choose-a-strong-password' iot-gateway
 ```
 
-#### ARM32 (32-bit ARM)
+The image contains the frontend build in `/app/web/frontend/dist`, which still needs a web server. `docker-compose.yml` adds NATS, InfluxDB, Redis, Mosquitto and Grafana for local testing (set `gateway.nats_url` to `nats://nats-server:4222` to use its NATS).
+
+### Security
+
+- Change the admin password after the first login. If no JWT secret is configured, one is generated and stored in `data/.jwt_secret`.
+- Write operations require the operator role; system configuration, notification channels and plugin configuration are admin-only.
+- Configure a username and password when exposing the embedded MQTT. `gateway.commands` (NATS write commands) has no authentication; enable it only when NATS access is restricted.
+
+## Documentation
+
+| Document (Chinese) | Contents |
+|---|---|
+| [Quick start](docs/quick_start.md) | Start, log in, first rule |
+| [Rule engine](docs/rule_engine.md) | Conditions, actions, configuration |
+| [Rule examples](docs/rule_examples.md) | Rules for common scenarios |
+| [Aggregation functions](docs/aggregation_functions.md) | The 26 aggregation functions |
+| [Composite data types](docs/complex_data_types.md) | GPS, vectors, colors, arrays |
+| [Alerts and notifications](docs/alerts.md) | How alerts are raised, merged and resolved |
+| [Modbus adapter](docs/modbus_adapter.md) | Collection, writes, local simulator |
+| [NATS message bus](docs/nats_architecture.md) | Subjects, sink subscriptions, embedded MQTT |
+| [Local storage](docs/design_local_storage.md) | Store and forward, history queries |
+| [Plugin manager](docs/plugin_manager.md) | Instances, built-in plugins, pipeline |
+| [ISP protocol](docs/isp_architecture.md) | External plugins |
+| [Core runtime](docs/core_runtime.md) | Startup, operations endpoints, configuration sections |
+| [Hot reload](docs/HOT_RELOAD_CONFIGURATION.md) | Watching rule files and the configuration file |
+| [ARM deployment](docs/arm_deployment.md) | Cross-compiling, deploying, tuning |
+
+## Development
+
 ```bash
-# ARMv7 (recommended for modern ARM devices like Raspberry Pi 3/4)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-w -s" -o bin/gateway-armv7 cmd/gateway/main.go
-
-# ARMv6 (compatible with older devices like Raspberry Pi 1/Zero)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -ldflags="-w -s" -o bin/gateway-armv6 cmd/gateway/main.go
-
-# ARMv5 (compatible with older ARM devices)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 go build -ldflags="-w -s" -o bin/gateway-armv5 cmd/gateway/main.go
+go vet ./...
+gofmt -s -l .                      # must print nothing in CI
+go test -race ./...                # all unit tests (no external services needed)
+cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 ```
 
-#### Batch Compilation Script
-```bash
-#!/bin/bash
-# build-arm.sh - Batch compilation script
+- **New southbound adapter**: implement `southbound.Adapter` (`Init(json.RawMessage)`, `Start(ctx, chan<- model.Point)`, `Stop()`) in `internal/southbound/<name>`, call `southbound.Register("<type>", factory)` in `init()`, and add a blank import in `cmd/gateway/main.go`. Implement `southbound.Writer` to support writes.
+- **New northbound sink**: implement `northbound.Sink` in `internal/northbound/<name>` and register it the same way; implement `northbound.BatchWriter` to support store and forward.
+- **New rule action**: implement `rules.ActionHandler` and call `svc.RegisterActionHandler("<type>", handler)` before the rule engine starts; optionally register a config validator with `rules.RegisterActionValidator`.
+- Benchmark: `go run ./cmd/tools/benchmark -duration 20s -rules 10`; Modbus simulator: `go run ./cmd/tools/modbus-sim`.
 
-# Create output directory
-mkdir -p bin/
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
 
-# Compilation parameters
-LDFLAGS="-w -s"
-CGO_ENABLED=0
+## License
 
-# Compile 64-bit ARM
-echo "Building ARM64 version..."
-GOOS=linux GOARCH=arm64 go build -ldflags="$LDFLAGS" -o bin/gateway-arm64 cmd/gateway/main.go
+MIT, see [LICENSE](LICENSE).
 
-# Compile 32-bit ARM variants
-echo "Building ARMv7 version..."
-GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="$LDFLAGS" -o bin/gateway-armv7 cmd/gateway/main.go
+## Acknowledgements
 
-echo "Building ARMv6 version..."
-GOOS=linux GOARCH=arm GOARM=6 go build -ldflags="$LDFLAGS" -o bin/gateway-armv6 cmd/gateway/main.go
-
-echo "Building ARMv5 version..."
-GOOS=linux GOARCH=arm GOARM=5 go build -ldflags="$LDFLAGS" -o bin/gateway-armv5 cmd/gateway/main.go
-
-echo "Compilation complete! Check bin/ directory for results"
-ls -la bin/gateway-arm*
-```
-
-### Embedded System Deployment Configuration
-
-For resource-constrained embedded devices, the following configuration adjustments are recommended:
-
-```yaml
-# config_embedded.yaml - Embedded system configuration example
-gateway:
-  name: "IoT Gateway Embedded"
-  log_level: "warn"  # Lower log level to save resources
-  http_port: 8080
-  nats_url: "embedded"  # Use embedded NATS to reduce dependencies
-
-# Hot reload configuration (some embedded systems may need to disable this)
-hot_reload:
-  enabled: true
-  graceful_fallback: true  # Auto-fallback for systems without file monitoring support
-  retry_interval: "60s"    # Increase retry interval
-  max_retries: 3
-
-# Rule engine resource optimization
-rule_engine:
-  enabled: true
-  worker_pool_size: 2      # Reduce worker goroutines
-  buffer_size: 1000        # Lower buffer size
-  batch_size: 50           # Reduce batch processing size
-  rules_dir: "./rules"
-
-# Web UI optional configuration (save resources)
-web_ui:
-  enabled: true
-  port: 8081
-  static_dir: "./web/dist"
-  api_timeout: "30s"
-```
-
-### Performance Tuning Recommendations
-
-#### Memory Optimization
-```yaml
-gateway:
-  gc_percent: 50        # Lower GC threshold, reduce memory usage
-  memory_limit: "256MB" # Adjust according to device memory
-```
-
-#### Network Optimization
-```yaml
-gateway:
-  nats_options:
-    max_payload: 65536   # Reduce single transmission size
-    max_pending: 1024    # Lower pending message count
-```
-
-### Common Embedded Device Configuration Recommendations
-
-| Device Type | Architecture | Build Target | Recommended Memory | Configuration Adjustments |
-|-------------|--------------|--------------|-------------------|---------------------------|
-| Raspberry Pi 4 | ARM64 | `arm64` | 1GB+ | Default configuration |
-| Raspberry Pi 3 | ARMv7 | `arm GOARM=7` | 512MB+ | Reduce worker count |
-| Raspberry Pi Zero | ARMv6 | `arm GOARM=6` | 256MB+ | Minimal configuration |
-| Industrial Gateway | ARMv7 | `arm GOARM=7` | 256MB+ | Disable Web UI |
-
-### Deployment Verification
-
-After compilation, verify deployment on target device:
-```bash
-# Check architecture compatibility
-file ./gateway-armv7
-ldd --version  # Check glibc version
-
-# Run test
-./gateway-armv7 -config config_embedded.yaml -version
-```
-
-## 📚 Documentation
-
-- [API Documentation](docs/api.md)
-- [Configuration Reference](docs/configuration.md)
-- [Plugin Development Guide](docs/plugin-development.md)
-- [Rule Engine Details](docs/rule-engine.md)
-- [Deployment Guide](docs/deployment.md)
-- [Troubleshooting](docs/troubleshooting.md)
-
-## 🤝 Contributing
-
-We welcome community contributions! Please follow these steps:
-
-### Contribution Process
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Create a Pull Request
-
-### Code Standards
-- Follow Go official coding standards
-- Add necessary unit tests
-- Update relevant documentation
-- Use conventional commit format
-
-### Issue Reporting
-If you find bugs or have feature suggestions, please [create an issue](https://github.com/y001j/IoT_Gateway/issues).
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 👥 Maintainers
-
-- **Project Lead**: [@y001j](https://github.com/y001j)
-- **Core Team**: IoT Gateway Team
-
-## 🙏 Acknowledgments
-
-Thanks to the following open source projects:
-- [NATS](https://nats.io/) - High-performance messaging system
-- [Gin](https://gin-gonic.com/) - Go web framework
-- [Ant Design](https://ant.design/) - React UI library
-- [InfluxDB](https://www.influxdata.com/) - Time series database
-
-## 📞 Contact
-
-- **Project Home**: [GitHub](https://github.com/y001j/IoT_Gateway)
-- **Issue Reports**: [Issues](https://github.com/y001j/IoT_Gateway/issues)
-- **Discussions**: [Discussions](https://github.com/y001j/IoT_Gateway/discussions)
+[NATS](https://nats.io/) · [Gin](https://gin-gonic.com/) · [Ant Design](https://ant.design/) · [goburrow/modbus](https://github.com/goburrow/modbus) · [InfluxDB](https://www.influxdata.com/)
 
 ---
 
-<div align="center">
+## Screenshots
 
-**If this project helps you, please give us a ⭐!**
+### Dashboard
+![Dashboard](docs/screen/dashboard-overview.png)
 
-[⬆ Back to Top](#iot-gateway---intelligent-iot-data-gateway-platform)
+### System monitoring
+![System monitoring](docs/screen/system-monitoring.png)
 
-</div>
+### Plugin management
+![Plugin management](docs/screen/plugin-management.png)
 
----
+### Rule management
+![Rule management](docs/screen/rule-engine-management.png)
 
-## 📸 Interface Screenshots
+### Alerts
+![Alerts](docs/screen/alert-management.png)
 
-### 📊 Main Dashboard - Real-time Monitoring
-![Dashboard Overview](docs/screen/dashboard-overview.png)
-*Real-time display of system status, device connections, data processing statistics, and recent alerts*
+### Network status
+![Network status](docs/screen/network-status.png)
 
-### 📈 System Monitoring - Performance Metrics
-![System Monitoring](docs/screen/system-monitoring.png)
-*Detailed system resource usage including CPU, memory, disk utilization, and Go runtime statistics*
+### Connection monitoring
+![Connection monitoring](docs/screen/connection-monitoring.png)
 
-### 🔌 Plugin Management - Adapters & Sinks
-![Plugin Management](docs/screen/plugin-management.png)
-*Manage southbound adapters and northbound sinks with dynamic configuration and status monitoring*
+### Device data statistics
+![Device data statistics](docs/screen/device-data-statistics.png)
 
-### ⚙️ Rule Engine - Data Processing Rules
-![Rule Engine Management](docs/screen/rule-engine-management.png)
-*Visual creation and management of data processing rules with complex conditions and multiple action types*
-
-### 🚨 Alert Management - Real-time Alert Monitoring
-![Alert Management](docs/screen/alert-management.png)
-*Real-time system alert monitoring with alert statistics, categorization, and tracking*
-
-### 🌐 Network Status - Connection Monitoring
-![Network Status](docs/screen/network-status.png)
-*Monitor network connection status, data throughput, and rule engine performance metrics*
-
-### 📡 Connection Monitoring - Real-time Data Flow
-![Connection Monitoring](docs/screen/connection-monitoring.png)
-*Real-time data flow charts, error rate statistics, and device data distribution*
-
-### 📊 Data Statistics - Device Data Details
-![Device Data Statistics](docs/screen/device-data-statistics.png)
-*Detailed device data statistics including sensor data, processing frequency, and data quality metrics*
-
-### ⚙️ System Settings - Configuration Management
-![System Settings](docs/screen/system-settings.png)
-*System configuration management including basic information, resource usage, health checks, and rule engine settings*
+### System settings
+![System settings](docs/screen/system-settings.png)

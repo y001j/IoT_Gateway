@@ -27,10 +27,8 @@
       "type": "filter",
       "config": {
         "type": "statistical_anomaly",
-        "method": "z_score",
-        "threshold": 2.5,
-        "window": 20,
-        "drop_on_match": true
+        "std_threshold": 2.5,
+        "window_size": 20
       }
     },
     {

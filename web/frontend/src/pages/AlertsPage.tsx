@@ -18,7 +18,8 @@ import {
   Col,
   Space,
   Badge,
-  Divider
+  Divider,
+  Switch
 } from 'antd';
 import {
   AlertOutlined,
@@ -42,11 +43,11 @@ import type {
   AlertCreateRequest,
   AlertRuleCreateRequest,
   NotificationChannel,
-  NotificationChannelCreateRequest,
   AlertListRequest
 } from '../types/alert';
 
-import { asHttpError } from '../utils/errors';
+import { asHttpError, errorMessage } from '../utils/errors';
+import { channelConfigTemplate, channelRequest, minLevelText, notificationRecords, LEVEL_LABELS, type ChannelFormValues } from '../utils/channels';
 // Constants that were imported as types
 const ALERT_LEVELS = [
   { value: 'info', label: '信息', color: 'blue' },
@@ -147,6 +148,7 @@ export const AlertsPage: React.FC = () => {
   const {
     data: alertStats,
     loading: statsLoading,
+    refresh: refreshStats,
   } = useSmartCache(
     'alert-stats',
     fetchAlertStats,
@@ -157,6 +159,7 @@ export const AlertsPage: React.FC = () => {
   const [createAlertModalVisible, setCreateAlertModalVisible] = useState(false);
   const [createRuleModalVisible, setCreateRuleModalVisible] = useState(false);
   const [createChannelModalVisible, setCreateChannelModalVisible] = useState(false);
+  const [editingChannel, setEditingChannel] = useState<NotificationChannel | null>(null);
   const [alertDetailModalVisible, setAlertDetailModalVisible] = useState(false);
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
   
@@ -196,17 +199,20 @@ export const AlertsPage: React.FC = () => {
   // 核心数据加载状态检查 - 将在JSX中处理，不在此处提前返回
 
   // 防抖刷新函数
+  // 节流而不是防抖：已有待执行的刷新时不重置计时器，否则告警持续不断（间隔小于 1 秒）时永远不会刷新
   const debouncedRefresh = useCallback(() => {
     if (refreshTimerRef.current) {
-      clearTimeout(refreshTimerRef.current);
+      return;
     }
-    
+
     refreshTimerRef.current = setTimeout(() => {
+      refreshTimerRef.current = null;
       if (activeTab === 'alerts') {
         refreshAlerts();
+        refreshStats();
       }
     }, 1000); // 1秒防抖
-  }, [activeTab, refreshAlerts]);
+  }, [activeTab, refreshAlerts, refreshStats]);
 
   // 处理实时告警数据
   const realtimeAlerts = realTimeData?.alerts;
@@ -253,6 +259,7 @@ export const AlertsPage: React.FC = () => {
       await alertService.acknowledgeAlert(alertId, '手动确认');
       message.success('告警确认成功');
       refreshAlerts();
+      refreshStats();
     } catch (caught) {
       const error = asHttpError(caught);
       message.error('确认告警失败: ' + error.message);
@@ -265,6 +272,7 @@ export const AlertsPage: React.FC = () => {
       await alertService.resolveAlert(alertId, '手动解决');
       message.success('告警解决成功');
       refreshAlerts();
+      refreshStats();
     } catch (caught) {
       const error = asHttpError(caught);
       message.error('解决告警失败: ' + error.message);
@@ -277,6 +285,7 @@ export const AlertsPage: React.FC = () => {
       await alertService.deleteAlert(alertId);
       message.success('告警删除成功');
       refreshAlerts();
+      refreshStats();
     } catch (caught) {
       const error = asHttpError(caught);
       message.error('删除告警失败: ' + error.message);
@@ -300,6 +309,7 @@ export const AlertsPage: React.FC = () => {
       setCreateAlertModalVisible(false);
       createAlertForm.resetFields();
       refreshAlerts();
+      refreshStats();
     } catch (caught) {
       const error = asHttpError(caught);
       message.error('创建告警失败: ' + error.message);
@@ -335,25 +345,67 @@ export const AlertsPage: React.FC = () => {
     }
   };
 
-  // 创建通知渠道
+  // 打开新建/编辑通知渠道弹窗
+  const openChannelModal = (channel: NotificationChannel | null) => {
+    setEditingChannel(channel);
+    createChannelForm.resetFields();
+    if (channel) {
+      createChannelForm.setFieldsValue({
+        name: channel.name,
+        type: channel.type,
+        enabled: channel.enabled,
+        minLevel: channel.minLevel,
+        notifyResolved: channel.notifyResolved,
+        config: JSON.stringify(channel.config, null, 2),
+      });
+    } else {
+      createChannelForm.setFieldsValue({ type: 'webhook', enabled: true, minLevel: '', notifyResolved: false, config: channelConfigTemplate('webhook') });
+    }
+    setCreateChannelModalVisible(true);
+  };
+
+  // 新建时切换类型：配置框还是模板（或空）时换成新类型的模板
+  const handleChannelTypeChange = (type: string) => {
+    if (editingChannel) return;
+    const current = String(createChannelForm.getFieldValue('config') ?? '').trim();
+    const isTemplate = !current || ['email', 'webhook', 'sms', 'slack', 'dingtalk'].some((t) => channelConfigTemplate(t) === current);
+    if (isTemplate) createChannelForm.setFieldsValue({ config: channelConfigTemplate(type) });
+  };
+
+  // 保存通知渠道（新建或编辑）
   const handleCreateNotificationChannel = async () => {
+    let values: ChannelFormValues;
     try {
-      const values = await createChannelForm.validateFields();
-      const channelData: NotificationChannelCreateRequest = {
-        name: values.name,
-        type: values.type,
-        enabled: values.enabled,
-        config: values.config ? JSON.parse(values.config) : {},
-      };
-      
-      await alertService.createNotificationChannel(channelData);
-      message.success('通知渠道创建成功');
+      values = await createChannelForm.validateFields();
+    } catch {
+      return; // 表单校验提示已显示
+    }
+    try {
+      const req = channelRequest(values);
+      if (editingChannel) {
+        await alertService.updateNotificationChannel(editingChannel.id, req);
+        message.success('通知渠道已更新');
+      } else {
+        await alertService.createNotificationChannel(req);
+        message.success('通知渠道创建成功');
+      }
       setCreateChannelModalVisible(false);
+      setEditingChannel(null);
       createChannelForm.resetFields();
       refreshChannels();
     } catch (caught) {
-      const error = asHttpError(caught);
-      message.error('创建通知渠道失败: ' + error.message);
+      message.error('保存通知渠道失败: ' + errorMessage(caught));
+    }
+  };
+
+  // 删除通知渠道
+  const handleDeleteChannel = async (channelId: string) => {
+    try {
+      await alertService.deleteNotificationChannel(channelId);
+      message.success('通知渠道已删除');
+      refreshChannels();
+    } catch (caught) {
+      message.error('删除通知渠道失败: ' + errorMessage(caught));
     }
   };
 
@@ -363,8 +415,7 @@ export const AlertsPage: React.FC = () => {
       await alertService.testNotificationChannel(channelId);
       message.success('测试通知发送成功');
     } catch (caught) {
-      const error = asHttpError(caught);
-      message.error('测试通知失败: ' + error.message);
+      message.error('测试通知失败: ' + errorMessage(caught));
     }
   };
 
@@ -388,6 +439,11 @@ export const AlertsPage: React.FC = () => {
           onClick={() => handleShowAlertDetail(record)}
         >
           {title}
+          {(record.occurrences ?? 0) > 1 && (
+            <Tooltip title={`未解决期间重复触发 ${record.occurrences} 次${record.last_occurred_at ? `，最近一次 ${new Date(record.last_occurred_at).toLocaleString()}` : ''}`}>
+              <Tag style={{ marginLeft: 8 }}>×{record.occurrences}</Tag>
+            </Tooltip>
+          )}
         </Button>
       ),
     },
@@ -605,23 +661,33 @@ export const AlertsPage: React.FC = () => {
       ),
     },
     {
+      title: '自动通知',
+      dataIndex: 'minLevel',
+      key: 'minLevel',
+      width: 130,
+      render: (level: string) => <Text type={level ? undefined : 'secondary'}>{minLevelText(level)}</Text>,
+    },
+    {
+      title: '恢复通知',
+      dataIndex: 'notifyResolved',
+      key: 'notifyResolved',
+      width: 90,
+      render: (v: boolean) => (v ? '是' : '否'),
+    },
+    {
       title: '创建时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 160,
       render: (time: Date | string) => {
-        try {
-          const date = time instanceof Date ? time : new Date(time);
-          return isNaN(date.getTime()) ? '无效时间' : date.toLocaleString('zh-CN');
-        } catch {
-          return '无效时间';
-        }
+        const date = time instanceof Date ? time : new Date(time);
+        return isNaN(date.getTime()) ? '-' : date.toLocaleString('zh-CN');
       },
     },
     {
       title: '操作',
       key: 'actions',
-      width: 150,
+      width: 200,
       render: (_: unknown, record: NotificationChannel) => (
         <Space size="small">
           <Button 
@@ -631,8 +697,10 @@ export const AlertsPage: React.FC = () => {
           >
             测试
           </Button>
-          <Button size="small">编辑</Button>
-          <Button size="small" danger>删除</Button>
+          <Button size="small" onClick={() => openChannelModal(record)}>编辑</Button>
+          <Popconfirm title="删除这个通知渠道？" onConfirm={() => handleDeleteChannel(record.id)} okText="删除" cancelText="取消">
+            <Button size="small" danger>删除</Button>
+          </Popconfirm>
         </Space>
       ),
     },
@@ -653,7 +721,7 @@ export const AlertsPage: React.FC = () => {
       children: (
         <div>
           {/* 告警统计仪表板 */}
-          <AlertStatsDashboard stats={alertStats} loading={statsLoading} />
+          <AlertStatsDashboard stats={alertStats} loading={statsLoading && !alertStats} />
           
           {/* 过滤器 */}
           <Card size="small" style={{ marginBottom: 16 }}>
@@ -799,7 +867,7 @@ export const AlertsPage: React.FC = () => {
               <Button 
                 type="primary" 
                 icon={<PlusOutlined />}
-                onClick={() => setCreateChannelModalVisible(true)}
+                onClick={() => openChannelModal(null)}
               >
                 创建渠道
               </Button>
@@ -1008,10 +1076,10 @@ export const AlertsPage: React.FC = () => {
 
       {/* 创建通知渠道弹窗 */}
       <Modal
-        title="创建通知渠道"
+        title={editingChannel ? '编辑通知渠道' : '创建通知渠道'}
         open={createChannelModalVisible}
         onOk={handleCreateNotificationChannel}
-        onCancel={() => setCreateChannelModalVisible(false)}
+        onCancel={() => { setCreateChannelModalVisible(false); setEditingChannel(null); }}
         width={600}
       >
         <Form form={createChannelForm} layout="vertical">
@@ -1021,7 +1089,7 @@ export const AlertsPage: React.FC = () => {
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="type" label="渠道类型" rules={[{ required: true }]}>
-                <Select placeholder="选择渠道类型">
+                <Select placeholder="选择渠道类型" onChange={handleChannelTypeChange}>
                   {NOTIFICATION_CHANNEL_TYPES.map(type => (
                     <Option key={type.value} value={type.value}>
                       {type.icon} {type.label}
@@ -1039,11 +1107,27 @@ export const AlertsPage: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
-          <Form.Item name="config" label="渠道配置" rules={[{ required: true }]}>
-            <Input.TextArea 
-              rows={6} 
-              placeholder="请输入JSON格式的渠道配置，例如：&#10;{&#10;  &quot;url&quot;: &quot;https://hooks.slack.com/...&quot;,&#10;  &quot;channel&quot;: &quot;#alerts&quot;&#10;}" 
-            />
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item name="minLevel" label="自动通知" initialValue=""
+                tooltip="达到该级别的新告警自动发送到此渠道；选择不自动通知时，只在规则告警的 notify 中指定此渠道时发送">
+                <Select>
+                  <Option value="">不自动通知</Option>
+                  {Object.entries(LEVEL_LABELS).map(([v, label]) => (
+                    <Option key={v} value={v}>{label} 及以上</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="notifyResolved" label="告警解决时通知" valuePropName="checked" initialValue={false}>
+                <Switch />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="config" label="渠道配置（JSON）" rules={[{ required: true }]}
+            extra={editingChannel ? '密码等敏感字段显示为 ******，保持不变即沿用原值' : '已按渠道类型填入示例，请修改为实际配置'}>
+            <Input.TextArea rows={8} style={{ fontFamily: 'monospace' }} />
           </Form.Item>
         </Form>
       </Modal>
@@ -1237,6 +1321,22 @@ export const AlertsPage: React.FC = () => {
                 </Row>
               )}
             </Card>
+
+            {/* 通知记录 */}
+            {notificationRecords(selectedAlert.data).length > 0 && (
+              <Card size="small" title="通知记录" style={{ marginBottom: 16 }}>
+                {notificationRecords(selectedAlert.data).map((r, i) => (
+                  <div key={i} style={{ marginBottom: 4 }}>
+                    <Tag color={r.success ? 'success' : 'error'}>{r.success ? '成功' : '失败'}</Tag>
+                    <Text>{r.channelName}</Text>
+                    <Text type="secondary" style={{ marginLeft: 8 }}>
+                      {r.event === 'resolved' ? '解决通知' : '告警通知'} · {isNaN(r.sentAt.getTime()) ? '' : r.sentAt.toLocaleString('zh-CN')}
+                    </Text>
+                    {r.error && <div><Text type="danger" style={{ fontSize: 12 }}>{r.error}</Text></div>}
+                  </div>
+                ))}
+              </Card>
+            )}
 
             {/* 附加数据 */}
             {selectedAlert.data && Object.keys(selectedAlert.data).length > 0 && (

@@ -1,4 +1,5 @@
 import api from './api';
+import { normalizeChannel } from '../utils/channels';
 import type {
   Alert,
   AlertCreateRequest,
@@ -22,6 +23,7 @@ import type {
 } from '../types/alert';
 
 import { asHttpError } from '../utils/errors';
+import { normalizeAlertStats, type ApiAlertStats } from '../utils/alertStats';
 /** 后端返回的告警（时间字段为 snake_case 字符串） */
 type ApiAlert = Omit<Alert, 'createdAt' | 'updatedAt' | 'acknowledgedAt' | 'resolvedAt'> & {
   created_at?: string;
@@ -143,7 +145,7 @@ class AlertService {
       console.log('📡 发送告警统计请求:', `${this.baseUrl}/stats`);
       const response = await api.get<AlertStatsResponse>(`${this.baseUrl}/stats`);
       console.log('✅ 告警统计响应:', response.data);
-      return response.data.data;
+      return normalizeAlertStats(response.data.data as unknown as ApiAlertStats);
     } catch (error) {
       console.error('❌ 告警统计请求失败:', error);
       throw error;
@@ -184,25 +186,18 @@ class AlertService {
 
   // Notification Channels management
   async getNotificationChannels(): Promise<NotificationChannel[]> {
-    try {
-      console.log('📡 发送通知渠道请求:', `${this.baseUrl}/channels`);
-      const response = await api.get<NotificationChannelListResponse>(`${this.baseUrl}/channels`);
-      console.log('✅ 通知渠道响应:', response.data);
-      return response.data.data;
-    } catch (error) {
-      console.error('❌ 通知渠道请求失败:', error);
-      throw error;
-    }
+    const response = await api.get<NotificationChannelListResponse>(`${this.baseUrl}/channels`);
+    return (response.data.data || []).map(normalizeChannel);
   }
 
   async createNotificationChannel(data: NotificationChannelCreateRequest): Promise<NotificationChannel> {
     const response = await api.post<NotificationChannelResponse>(`${this.baseUrl}/channels`, data);
-    return response.data.data;
+    return normalizeChannel(response.data.data);
   }
 
   async updateNotificationChannel(id: string, data: NotificationChannelUpdateRequest): Promise<NotificationChannel> {
     const response = await api.put<NotificationChannelResponse>(`${this.baseUrl}/channels/${id}`, data);
-    return response.data.data;
+    return normalizeChannel(response.data.data);
   }
 
   async deleteNotificationChannel(id: string): Promise<void> {

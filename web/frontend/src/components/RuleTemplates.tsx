@@ -89,7 +89,7 @@ const RuleTemplates: React.FC<RuleTemplatesProps> = ({ visible, onClose, onSelec
             config: {
               level: 'warning',
               message: '设备{{.DeviceID}}温度过高: {{.Value}}°C',
-              channels: ['console', 'webhook']
+              channels: ['console']
             }
           }
         ] as Action[]
@@ -223,7 +223,7 @@ const RuleTemplates: React.FC<RuleTemplatesProps> = ({ visible, onClose, onSelec
             config: {
               level: 'critical',
               message: '设备{{.DeviceID}}发生故障: {{.Status}}',
-              channels: ['console', 'webhook', 'email']
+              channels: ['console']
             }
           },
           {
@@ -361,7 +361,7 @@ const RuleTemplates: React.FC<RuleTemplatesProps> = ({ visible, onClose, onSelec
             config: {
               level: 'critical',
               message: '检测到安全威胁: {{.EventType}}',
-              channels: ['console', 'webhook', 'email', 'sms']
+              channels: ['console']
             }
           },
           {
@@ -411,7 +411,7 @@ const RuleTemplates: React.FC<RuleTemplatesProps> = ({ visible, onClose, onSelec
             config: {
               level: 'warning',
               message: '系统{{.Key}}过高: {{.Value}}%',
-              channels: ['console', 'webhook'],
+              channels: ['console'],
               throttle: '5m'
             }
           },

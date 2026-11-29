@@ -34,20 +34,10 @@ class WebSocketService {
     // 优化的URL配置，支持环境变量
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const isDev = import.meta.env.DEV;
-    
-    if (isDev) {
-      // 开发环境：优先使用环境变量，否则使用默认配置
-      const wsBaseUrl = import.meta.env.VITE_WS_BASE_URL;
-      if (wsBaseUrl) {
-        this.url = `${wsBaseUrl}/realtime`;
-      } else {
-        this.url = `${protocol}//localhost:8081/api/v1/ws/realtime`;
-      }
-    } else {
-      // 生产环境使用当前域名
-      const host = window.location.host;
-      this.url = `${protocol}//${host}/api/v1/ws/realtime`;
-    }
+    // 连接当前页面所在的主机（同源）：开发时由 Vite 代理转发到网关，部署时由 Nginx 等转发。
+    // 以前开发环境直连 ws://localhost:8081，被跨域限制和后端的 Origin 校验拦截
+    const wsBaseUrl = import.meta.env.VITE_WS_BASE_URL;
+    this.url = wsBaseUrl ? `${wsBaseUrl}/realtime` : `${protocol}//${window.location.host}/api/v1/ws/realtime`;
     
     this.connectionId = this.generateConnectionId();
     console.log('🔧 WebSocket服务初始化', {
@@ -79,28 +69,6 @@ class WebSocketService {
    */
   setCallbacks(callbacks: WebSocketCallbacks) {
     this.callbacks = { ...this.callbacks, ...callbacks };
-  }
-
-  /**
-   * 测试WebSocket端点是否可用
-   */
-  async testWebSocketEndpoint(): Promise<boolean> {
-    try {
-      // 尝试访问WebSocket端点的HTTP版本（如果有的话）
-      const httpUrl = this.url.replace('ws:', 'http:').replace('wss:', 'https:');
-      console.log('🧪 测试WebSocket端点可达性:', httpUrl);
-      
-      const response = await fetch(httpUrl.split('?')[0], { 
-        method: 'GET',
-        headers: { 'Connection': 'upgrade' }
-      });
-      
-      console.log('🧪 WebSocket端点测试结果:', response.status, response.statusText);
-      return true; // 即使返回错误状态，至少端点是可达的
-    } catch (error) {
-      console.error('🧪 WebSocket端点不可达:', error);
-      return false;
-    }
   }
 
   /**
@@ -154,16 +122,6 @@ class WebSocketService {
       
       console.log(`🔌 开始建立WebSocket连接... [${this.connectionId}]`);
       
-      // 先测试端点是否可达
-      const isEndpointReachable = await this.testWebSocketEndpoint();
-      if (!isEndpointReachable) {
-        const error = new Error(`WebSocket端点不可达: ${this.url}`);
-        console.error('❌ WebSocket端点测试失败');
-        this.isConnecting = false;
-        reject(error);
-        return;
-      }
-
       try {
         // 在 URL 中传递 JWT 令牌（通过查询参数）
         const urlWithToken = `${this.url}?token=${encodeURIComponent(this.token)}`;

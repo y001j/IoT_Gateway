@@ -325,7 +325,8 @@ func TestBuiltinAlertChannels(t *testing.T) {
 	_, nc := testutil.StartNATS(t)
 	sub, _ := nc.SubscribeSync("custom.alerts")
 	nc.Flush()
-	h := &BuiltinAlertHandler{natsConn: nc, throttleMap: map[string]time.Time{}}
+	h := NewBuiltinAlertHandler(nc)
+	defer h.Close()
 	alert := &Alert{ID: "a1", RuleID: "r"}
 	if err := h.sendNATSAlert(alert, map[string]interface{}{"subject": "custom.alerts"}); err != nil {
 		t.Fatal(err)
@@ -336,12 +337,12 @@ func TestBuiltinAlertChannels(t *testing.T) {
 	if err := (&BuiltinAlertHandler{}).sendNATSAlert(alert, nil); err == nil {
 		t.Fatal("NATS 未连接应报错")
 	}
-	// 邮件、短信尚未实现：以前返回 nil，投递结果显示成功
-	if err := h.sendEmailAlert(alert, map[string]interface{}{"password": "p"}); !errors.Is(err, ErrChannelNotImplemented) {
-		t.Fatalf("email: %v", err)
+	// 邮件、短信配置不完整时返回错误（以前未实现却返回 nil，投递结果显示成功）
+	if err := h.sendEmailAlert(context.Background(), alert, map[string]interface{}{"password": "p"}); err == nil {
+		t.Fatalf("email 缺少配置应报错")
 	}
-	if err := h.sendSMSAlert(alert, nil); !errors.Is(err, ErrChannelNotImplemented) {
-		t.Fatalf("sms: %v", err)
+	if err := h.sendSMSAlert(context.Background(), alert, nil); err == nil {
+		t.Fatalf("sms 缺少配置应报错")
 	}
 	if h.Name() != "BuiltinAlertHandler" {
 		t.Fatal("Name")

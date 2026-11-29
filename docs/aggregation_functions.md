@@ -4,19 +4,19 @@
 
 ## 1. 概述
 
-IoT Gateway 规则引擎提供了28种强大的聚合函数，支持实时数据分析、统计计算和异常检测。这些函数分为五大类：基础统计、百分位数、数据质量、变化检测和阈值监控。
+aggregate 动作支持 26 种聚合函数（另有 `mean`、`average`、`std` 3 个别名），分为基础统计、百分位数、数据质量、变化检测和阈值监控五类。函数名写错时规则校验失败。聚合动作的窗口、分组、输出等配置见 [规则引擎](rule_engine.md#44-aggregate聚合)。
 
 ### 聚合函数总览
 
 | 类别 | 函数数量 | 主要用途 |
 |------|---------|---------|
-| 基础统计 | 13个 | 基本统计分析 |
+| 基础统计 | 10个（另有 3 个别名） | 基本统计分析 |
 | 百分位数 | 6个 | 分布分析和异常检测 |
 | 数据质量 | 3个 | 数据完整性评估 |
 | 变化检测 | 4个 | 趋势和波动分析 |
 | 阈值监控 | 3个 | 范围和限值监控 |
 
-## 2. 基础统计函数 (13个)
+## 2. 基础统计函数 (10个)
 
 ### 2.1 基本计数和求和
 
@@ -453,37 +453,27 @@ IoT Gateway 规则引擎提供了28种强大的聚合函数，支持实时数据
 
 ## 7. 聚合窗口配置
 
-### 7.1 计数窗口
+### 7.1 计数窗口（滑动）
 ```json
-{
-  "window_type": "count",
-  "size": 100
-}
+{"type": "aggregate", "config": {"window_type": "count", "window_size": 100, "functions": ["avg", "p95"]}}
 ```
-- **特点**: 固定数据点数量的滑动窗口
-- **适用**: 数据频率稳定的场景
-- **内存**: 需要存储完整的数据历史
+- 保留最近 `window_size` 个点（默认 10，旧配置的 `size`、`count` 也可以），攒满后**每来一个点都输出**一次最近 N 个点的统计。
 
 ### 7.2 时间窗口
 ```json
-{
-  "window_type": "time",
-  "window": "5m"
-}
+{"type": "aggregate", "config": {"window_type": "time", "window": "5m", "functions": ["avg", "max"]}}
 ```
-- **特点**: 基于时间的滑动窗口
-- **适用**: 数据频率不规律的场景
-- **内存**: 根据数据频率动态调整
+- 统计最近 `window` 时长内的数据，每来一个点都输出；`window_size` 限制窗口内最多缓存的点数（默认 1000）。
+- `alignment: "calendar"` 时窗口按自然时间对齐（例如整 5 分钟）。
 
 ### 7.3 累积模式
 ```json
-{
-  "window_type": "cumulative"
-}
+{"type": "aggregate", "config": {"window_type": "count", "window_size": 0, "functions": ["count", "sum"]}}
 ```
-- **特点**: 从启动开始累积所有数据
-- **适用**: 长期趋势分析
-- **内存**: 仅存储聚合结果，内存效率高
+- `window_size: 0` 时从启动开始累积所有数据，每个点都输出。窗口状态默认持久化到 JetStream，重启后继续累积。
+
+### 7.4 分组
+`group_by` 可以使用 `device_id`、`key`、`type` 和任意标签名，默认按设备和键分组。
 
 ## 8. 性能特性
 
@@ -542,7 +532,7 @@ func (im *IncrementalMean) Mean() float64 {
   "config": {
     "functions": ["completeness", "outlier_count", "stddev"],
     "window_type": "count",
-    "size": 100,
+    "window_size": 100,
     "outlier_threshold": 2.5
   }
 }
@@ -584,4 +574,4 @@ func (im *IncrementalMean) Mean() float64 {
 
 ---
 
-通过合理使用这28种聚合函数，IoT Gateway能够满足各种数据分析需求，为物联网应用提供强大的实时分析能力。
+通过合理使用这些聚合函数，IoT Gateway能够满足各种数据分析需求，为物联网应用提供强大的实时分析能力。

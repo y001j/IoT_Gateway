@@ -27,6 +27,10 @@ export interface Alert {
   notification_channels?: string[];
   priority?: number;
   auto_resolve?: boolean;
+
+  // 去重：未解决期间重复触发的次数和最近触发时间
+  occurrences?: number;
+  last_occurred_at?: string;
 }
 
 export interface AlertCreateRequest {
@@ -119,29 +123,9 @@ export interface AlertRuleTestResponse {
 }
 
 // Notification Channels
-export interface NotificationChannel {
-  id: string;
-  name: string;
-  type: 'email' | 'webhook' | 'sms' | 'slack' | 'dingtalk';
-  enabled: boolean;
-  config: Record<string, string | number | boolean>;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface NotificationChannelCreateRequest {
-  name: string;
-  type: string;
-  enabled: boolean;
-  config: Record<string, string | number | boolean>;
-}
-
-export interface NotificationChannelUpdateRequest {
-  name?: string;
-  type?: string;
-  enabled?: boolean;
-  config?: Record<string, string | number | boolean>;
-}
+// 通知渠道：前端格式见 utils/channels（后端字段为 snake_case，由 normalizeChannel 转换）
+export type { Channel as NotificationChannel, ChannelRequest as NotificationChannelCreateRequest } from '../utils/channels';
+export type NotificationChannelUpdateRequest = import('../utils/channels').ChannelRequest;
 
 // API Response Types
 export interface AlertListResponse {
@@ -176,12 +160,12 @@ export interface AlertRuleResponse {
 
 export interface NotificationChannelListResponse {
   code: number;
-  data: NotificationChannel[];
+  data: Record<string, unknown>[];
 }
 
 export interface NotificationChannelResponse {
   code: number;
-  data: NotificationChannel;
+  data: Record<string, unknown>;
 }
 
 export interface AlertRuleTestResponse {

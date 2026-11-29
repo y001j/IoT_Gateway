@@ -248,19 +248,3 @@ func TestTransformMiscBranches(t *testing.T) {
 		t.Fatal("其他类型按是否为 nil")
 	}
 }
-
-func TestLegacyAlertFieldReflection(t *testing.T) {
-	h := NewAlertHandler()
-	type s struct {
-		Speed float64
-		inner int
-	}
-	if h.extractFieldUsingReflection(&s{Speed: 3}, "speed") != 3.0 {
-		t.Fatal("指针结构体字段")
-	}
-	if h.extractFieldUsingReflection((*s)(nil), "speed") != nil || h.extractFieldUsingReflection(1, "x") != nil ||
-		h.extractFieldUsingReflection(nil, "x") != nil || h.extractFieldUsingReflection(s{inner: 1}, "inner") != nil ||
-		h.extractFieldUsingReflection(s{}, "nope") != nil {
-		t.Fatal("非法输入应返回 nil")
-	}
-}

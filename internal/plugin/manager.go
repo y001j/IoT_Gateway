@@ -92,6 +92,9 @@ type Manager struct {
 	flushInterval time.Duration
 	sinkQueueSize int
 
+	// NATS 写入命令订阅（gateway.commands.enabled）
+	cmdSub *nats.Subscription
+
 	// 管道统计
 	pointsReceived  atomic.Uint64
 	natsPublishErrs atomic.Uint64
@@ -605,6 +608,8 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.setupDataFlow(ctx)
 	log.Info().Msg("数据流设置完成")
 
+	m.startCommandResponder()
+
 	go m.loop(ctx)
 	log.Info().Msg("插件管理器启动完成")
 
@@ -612,6 +617,7 @@ func (m *Manager) Start(ctx context.Context) error {
 }
 
 func (m *Manager) Stop(ctx context.Context) error {
+	m.stopCommandResponder()
 	// 先停止分发器（会尽量把队列中的数据写完），再停止连接器
 	m.dispMu.Lock()
 	dispatchers := m.dispatchers

@@ -102,6 +102,9 @@ type SystemMetrics struct {
 	// 系统（整机）内存，来自系统采集器；采集不到时为 0
 	SystemMemoryUsedBytes  int64 `json:"system_memory_used_bytes"`
 	SystemMemoryTotalBytes int64 `json:"system_memory_total_bytes"`
+	// 数据目录所在磁盘的已用量和总容量
+	DiskUsedBytes  int64 `json:"disk_used_bytes"`
+	DiskTotalBytes int64 `json:"disk_total_bytes"`
 	// 网络累计流量指标
 	NetworkInBytes    int64 `json:"network_in_bytes"`
 	NetworkOutBytes   int64 `json:"network_out_bytes"`
@@ -297,6 +300,8 @@ func (m *LightweightMetrics) UpdateSystemMetrics() {
 			m.SystemMetrics.SystemMemoryPercent = systemMetrics.MemoryUsage
 			m.SystemMetrics.SystemMemoryUsedBytes = utils.SaturatingInt64(systemMetrics.MemoryUsageBytes)
 			m.SystemMetrics.SystemMemoryTotalBytes = utils.SaturatingInt64(systemMetrics.MemoryTotalBytes)
+			m.SystemMetrics.DiskUsedBytes = utils.SaturatingInt64(systemMetrics.DiskUsageBytes)
+			m.SystemMetrics.DiskTotalBytes = utils.SaturatingInt64(systemMetrics.DiskTotalBytes)
 
 			// 网络累计流量指标
 			m.SystemMetrics.NetworkInBytes = utils.SaturatingInt64(systemMetrics.NetworkInBytes)

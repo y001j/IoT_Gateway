@@ -16,7 +16,8 @@ import {
   FilterOutlined,
   SwapOutlined,
   ForwardOutlined,
-  FunctionOutlined
+  FunctionOutlined,
+  ControlOutlined
 } from '@ant-design/icons';
 
 const { Title, Text, Paragraph } = Typography;
@@ -99,8 +100,11 @@ const RuleHelp: React.FC<RuleHelpProps> = ({ visible, onClose }) => {
       config: {
         level: 'warning | error | info | critical',
         message: '告警消息模板，支持变量 {{.DeviceID}}, {{.Key}}, {{.Value}}',
-        channels: '通道配置数组，支持console, webhook, email, sms, nats',
-        throttle: '限流时间，如 "5m"'
+        channels: '规则引擎直接发送的渠道：console，或带配置的 webhook（url）、nats（subject）、email（smtp_host、from、to）、sms（service_url、phone_numbers）',
+        notify: '“告警管理 → 通知渠道”中配置的渠道名称或 ID（邮件、短信、钉钉、Webhook 等）',
+        throttle: '限流时间，如 "5m"',
+        for: '条件持续多久才告警，如 "1m"',
+        resolve_on_recover: '数据恢复后自动解决告警'
       },
       example: {
         type: 'alert',
@@ -208,6 +212,32 @@ const RuleHelp: React.FC<RuleHelpProps> = ({ visible, onClose }) => {
             add_timestamp: true,
             add_rule_info: true
           }
+        }
+      }
+    },
+    {
+      type: 'write',
+      name: '写入设备',
+      icon: <ControlOutlined style={{ color: '#eb2f96' }} />,
+      description: '规则匹配时把值写入设备（联动控制），只能写入适配器中配置为 writable 的数据点',
+      config: {
+        device_id: '目标设备，可用 {{device_id}} 表示触发规则的设备',
+        key: '目标数据点，可用 {{key}}',
+        value: '固定写入值（与 value_expression、value_from_point 三选一）',
+        value_expression: '按触发数据点计算写入值，如 value * 0.5',
+        value_from_point: '写入触发数据点（经过前面的转换后）的值',
+        reset_value: '规则不满足时写入的值（可选）',
+        on_change: '只在写入值变化时写入（默认 true）',
+        throttle: '同一目标的最小写入间隔，如 10s'
+      },
+      example: {
+        type: 'write',
+        config: {
+          device_id: 'fan_1',
+          key: 'on',
+          value: true,
+          reset_value: false,
+          throttle: '30s'
         }
       }
     }
@@ -672,7 +702,8 @@ const RuleHelp: React.FC<RuleHelpProps> = ({ visible, onClose }) => {
       "config": {
         "level": "warning",
         "message": "车辆{{.DeviceID}}位置异常: 纬度{{.latitude}}, 经度{{.longitude}}, 速度{{.speed}}km/h",
-        "channels": ["console", "webhook"],
+        "channels": ["console"],
+        "notify": ["值班邮件"],
         "throttle": "2m"
       }
     },

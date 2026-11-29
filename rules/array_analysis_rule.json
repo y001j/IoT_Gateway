@@ -13,6 +13,16 @@
   },
   "actions": [
     {
+      "type": "filter",
+      "config": {
+        "drop_on_match": false,
+        "field": "value.elements[0]",
+        "max": 80,
+        "min": 20,
+        "type": "range"
+      }
+    },
+    {
       "type": "aggregate",
       "config": {
         "forward": true,
@@ -29,16 +39,6 @@
         "output_key": "array_stats",
         "size": 5,
         "window_type": "count"
-      }
-    },
-    {
-      "type": "filter",
-      "config": {
-        "drop_on_match": false,
-        "field": "value.elements[0]",
-        "max": 80,
-        "min": 20,
-        "type": "range"
       }
     }
   ],
