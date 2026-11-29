@@ -25,6 +25,31 @@ func NewPluginHandler(pluginService services.PluginService) *PluginHandler {
 	}
 }
 
+func (h *PluginHandler) GetBuiltinPluginTypes(c *gin.Context) {
+	h.SuccessResponse(c, h.pluginService.BuiltinPluginTypes())
+}
+
+func (h *PluginHandler) CreatePluginInstance(c *gin.Context) {
+	var req models.PluginInstanceCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.ErrorResponse(c, http.StatusBadRequest, "请提供有效的插件类别、类型、实例名称和配置对象")
+		return
+	}
+	instance, err := h.pluginService.CreatePluginInstance(req)
+	if err != nil {
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, plugin.ErrInstanceExists):
+			status = http.StatusConflict
+		case errors.Is(err, plugin.ErrInvalidInstanceConfig):
+			status = http.StatusBadRequest
+		}
+		h.ErrorResponse(c, status, err.Error())
+		return
+	}
+	h.SuccessResponseWithCode(c, http.StatusCreated, instance)
+}
+
 // GetPlugins 获取插件列表
 // @Summary 获取插件列表
 // @Description 获取系统中所有插件的列表

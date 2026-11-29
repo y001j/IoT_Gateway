@@ -88,3 +88,25 @@ export function detectCompositeType(obj: Record<string, unknown>): string {
   }
   return 'object';
 }
+
+export interface FlowTotal {
+  timestamp: number;
+  rate: number; // 点/秒
+  latencyMs: number | null;
+}
+
+/** 记录一次轮询的总速率和平均延迟，只保存实际采到的值，最多 max 个。
+ * 以前图表只有最近 3 个点是实测值，更早的点是实测值乘随机数 */
+export function appendFlowTotal(prev: FlowTotal[], metrics: FlowMetric[], max: number, now = Date.now()): FlowTotal[] {
+  // 刚开始统计时还没有任何序列，不记录
+  if (metrics.length === 0 && prev.length === 0) return prev;
+  const s = flowSummary(metrics, 'all', 'all', now);
+  return [...prev, { timestamp: now, rate: s.totalRate, latencyMs: s.avgLatencyMs > 0 ? s.avgLatencyMs : null }].slice(-max);
+}
+
+/** 各设备的速率（点/秒），从高到低 */
+export function rateByDevice(metrics: FlowMetric[]): { name: string; value: number }[] {
+  const sum = new Map<string, number>();
+  for (const m of metrics) sum.set(m.device_id, (sum.get(m.device_id) ?? 0) + (m.data_points_per_sec || 0));
+  return Array.from(sum, ([name, value]) => ({ name, value: Math.round(value * 100) / 100 })).sort((a, b) => b.value - a.value);
+}

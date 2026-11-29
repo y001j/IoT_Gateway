@@ -9,6 +9,10 @@ import (
 	"github.com/y001j/iot-gateway/internal/utils"
 )
 
+// RuleOutputHeader 标识由规则引擎发布的数据。
+const RuleOutputHeader = "Iot-Origin"
+const RuleOutputHeaderValue = "rule-engine"
+
 // DataType 表示点位数据的类型
 type DataType string
 
@@ -811,8 +815,7 @@ func (p *Point) GetCompositeData() (CompositeData, error) {
 	case CompositeData:
 		return v, nil
 	case map[string]interface{}:
-		// 经过 JSON 传输（NATS、本地暂存）的复合值反序列化后是 map，
-		// composite_mock 适配器也直接产生 map。以前这里直接报错，
+		// 经过 JSON 传输（NATS、本地暂存）的复合值反序列化后是 map。以前这里直接报错，
 		// 规则引擎中所有针对复合数据的转换、聚合都会失败
 		return CompositeFromMap(p.Type, v)
 	case LocationData:
@@ -834,7 +837,7 @@ func (p *Point) GetCompositeData() (CompositeData, error) {
 }
 
 // CompositeFromMap 把 map 形式的复合值转换为对应的复合数据类型。
-// 兼容 composite_mock 的字段（数组的 elements、颜色的浮点分量等），额外的字段（magnitude、hue 等）被忽略。
+// 兼容旧版复合值字段（数组的 elements、颜色的浮点分量等），额外的字段（magnitude、hue 等）被忽略。
 func CompositeFromMap(t DataType, m map[string]interface{}) (CompositeData, error) {
 	var target CompositeData
 	switch t {

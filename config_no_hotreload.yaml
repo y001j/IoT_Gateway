@@ -43,26 +43,7 @@ rule_engine:
 
 # 南向适配器配置
 southbound:
-  adapters:
-    # 注意：以前这里使用的 params.sensors 旧格式 mock 适配器并不识别，会导致初始化失败
-    - name: "mock_sensor"
-      type: "mock"
-      enabled: true
-      config:
-        name: "mock_sensor"
-        type: "mock"
-        interval: "5s"
-        data_points:
-          - device_id: "mock_sensor_01"
-            key: "temperature"
-            min_value: 15.0
-            max_value: 35.0
-            unit: "celsius"
-          - device_id: "mock_sensor_01"
-            key: "humidity"
-            min_value: 30.0
-            max_value: 80.0
-            unit: "percent"
+  adapters: []
 
 # 北向连接器配置
 northbound:

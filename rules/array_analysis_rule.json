@@ -15,8 +15,7 @@
     {
       "type": "filter",
       "config": {
-        "drop_on_match": false,
-        "field": "value.elements[0]",
+        "field": "value.values[0]",
         "max": 80,
         "min": 20,
         "type": "range"

@@ -24,7 +24,6 @@ southbound:
 | `modbus` | Modbus TCP/RTU，多从站、按位、字符串、写入，见 [Modbus 适配器](modbus_adapter.md) |
 | `mqtt_sub` | 订阅外部 MQTT broker |
 | `http` | 轮询 HTTP 接口，按 JSON 路径取值 |
-| `mock`、`composite_mock` | 模拟数据（数值 / 复合数据） |
 
 | 北向连接器 | 说明 |
 |---|---|
@@ -34,7 +33,7 @@ southbound:
 | `jetstream` | 发布到 NATS JetStream 流 |
 | `websocket` | WebSocket 推送 |
 | `console` | 打印到日志 |
-| `nats_subscriber` | 订阅 NATS 主题并转交给目标连接器（旧用法，现在任何连接器都可以直接配置 `subscriptions`） |
+| `nats_subscriber` | 兼容已有配置。新增实例直接在目标连接器配置 `subscriptions` |
 
 新增内置插件时，在 `internal/southbound/<名称>` 或 `internal/northbound/<名称>` 中实现接口并调用 `southbound.Register` / `northbound.Register`，**还必须在 `cmd/gateway/main.go` 中添加空白导入**，否则不会被注册。
 
@@ -128,11 +127,14 @@ northbound:
 |---|---|
 | 查看实例状态 | Web 插件页面；`GET /api/v1/plugins`；`/health` 的 `plugins` 组件 |
 | 启动、停止、重启实例 | Web 插件页面；`POST /api/v1/plugins/:name/start|stop|restart`（operator） |
+| 新增内置实例 | 管理员在 Web 插件页面点「新增实例」，选择类别和插件类型，填写名称、连接参数和点位。保存后立即出现在列表中，可以按需启动 |
 | 修改实例配置 | Web 插件页面；`PUT /api/v1/plugins/:name/config`（admin）。校验通过后只替换 `config.yaml` 中该实例一项（注释保留），`******` 占位的敏感字段沿用原值，运行中的实例用新配置重启，失败则回滚 |
 | 缓冲连接器运维 | Web 历史数据页面；`POST /api/v1/storage/sinks/:name/pause|resume|skip|replay`（admin） |
-| 写入设备 | Web 设备控制页面；`POST /api/v1/control/write`（operator）；规则的 `write` 动作 |
+| 写入设备 | Web 设备管理页面；`POST /api/v1/control/write`（管理员或已授权的操作员）；规则的 `write` 动作 |
 
-插件页面只列出配置中的实例（包括禁用的）和插件目录中发现的外部插件；新增实例需要编辑 `config.yaml` 后重启网关。
+创建内置实例时，页面通过 `GET /api/v1/plugin-types` 获取可新建实例的内置类型，再通过 `POST /api/v1/plugins` 保存。这两个接口要求管理员权限。创建请求包含 `kind`（`adapter` 或 `sink`）、`type`、`name` 和 `settings`。例如，`settings` 可以包含适配器的 `config` 或连接器的 `params`、`subscriptions` 等配置。
+
+新实例写入网关当前使用的 YAML 配置文件，默认停用，无需重启网关。名称在南向、北向和外部插件之间必须唯一。保存时校验配置，设备和目标系统的连接在手动启动时建立。外部插件仍由网关扫描插件目录发现。
 
 ## 5. 文件
 
@@ -142,7 +144,7 @@ internal/plugin/
     dispatcher.go       // 每个连接器的分发队列
     sink_routing.go     // 连接器 subscriptions / filter
     instances.go        // 实例状态（Web、/health、指标使用）
-    instance_config.go  // 在线修改实例配置
+    instance_config.go  // 在线创建和修改实例配置
     control.go          // 写入路由、NATS 写入命令（gateway.commands）
     loader.go           // 外部插件扫描和 sidecar 进程
     isp_*.go            // ISP 协议客户端和适配器代理

@@ -1,0 +1,59 @@
+# 将所需实例按名称合并到网关配置的 southbound.adapters 列表。
+# 仓库默认配置已有这三个实例，可直接在插件管理中启动。
+# 可在设备管理页同时启动模拟器和采集。用命令行时先运行 go run ./cmd/tools/southbound-sim。
+southbound:
+  adapters:
+    - name: sim_mqtt
+      type: mqtt_sub
+      enabled: false
+      config:
+        broker: tcp://127.0.0.1:1884
+        client_id: maien-gateway-sim
+        topics:
+          - { topic: sim/mqtt_sensor_01/temperature, qos: 1, device_id: mqtt_sensor_01, key: temperature, path: value, type: float }
+          - { topic: sim/mqtt_sensor_01/humidity, qos: 1, device_id: mqtt_sensor_01, key: humidity, path: value, type: float }
+          - { topic: sim/mqtt_sensor_01/running, qos: 1, device_id: mqtt_sensor_01, key: running, path: value, type: bool }
+
+    - name: sim_http
+      type: http
+      enabled: false
+      config:
+        url: http://127.0.0.1:18090/telemetry
+        method: GET
+        interval: 2s
+        timeout: 2s
+        data_points:
+          - { device_id: http_sensor_01, key: temperature, path: temperature, type: float }
+          - { device_id: http_sensor_01, key: humidity, path: humidity, type: float }
+          - { device_id: http_sensor_01, key: running, path: running, type: bool }
+
+    - name: "modbus_demo"
+      type: "modbus"
+      enabled: false
+      config:
+        name: "modbus_demo"
+        type: "modbus"
+        protocol: "tcp"
+        host: "127.0.0.1"
+        port: 1503
+        interval: "2s"
+        timeout: "1s"
+        slaves:
+          - slave_id: 1
+            device_id: "chiller_1"
+            registers:
+              - { address: 0, type: "holding_register", data_type: "int16", scale: 0.1, key: "supply_temp", description: "出水温度" }
+              - { address: 1, type: "holding_register", data_type: "uint16", scale: 0.1, key: "setpoint", writable: true, min: 5, max: 30, description: "温度设定（℃）" }
+              - { address: 2, type: "holding_register", data_type: "float32", key: "frequency", writable: true, min: 0, max: 50, description: "压缩机频率（Hz）" }
+              - { address: 4, type: "holding_register", bit: 0, key: "running" }
+              - { address: 4, type: "holding_register", bit: 1, key: "high_temp_alarm" }
+              - { address: 4, type: "holding_register", bit: 2, key: "remote_mode", writable: true, description: "远程模式" }
+              - { address: 10, type: "holding_register", data_type: "string", length: 8, key: "model", interval: "1m" }
+              - { address: 0, type: "coil", key: "pump_on", writable: true, description: "水泵启停" }
+          - slave_id: 2
+            device_id: "meter_1"
+            interval: "5s"
+            registers:
+              - { address: 0, type: "input_register", data_type: "float32", key: "voltage" }
+              - { address: 2, type: "input_register", data_type: "float32", key: "current" }
+              - { address: 4, type: "input_register", data_type: "uint32", key: "energy" }

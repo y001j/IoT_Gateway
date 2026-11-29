@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFlowHistory, flowSummary, detectCompositeType, flowSubject, seriesKey, splitSeriesKey } from '../.test-build/dataFlow.mjs';
+import { appendFlowHistory, flowSummary, detectCompositeType, flowSubject, seriesKey, splitSeriesKey, appendFlowTotal, rateByDevice } from '../.test-build/dataFlow.mjs';
 
 const m = (device, key, value, ts, rate = 1, latency = 5) => ({
   device_id: device, key, last_value: value, last_timestamp: ts, data_points_per_sec: rate, bytes_per_sec: rate * 40, latency_ms: latency,
@@ -38,4 +38,22 @@ test('detectCompositeType 区分数组和向量', () => {
   assert.equal(detectCompositeType({ latitude: 1, longitude: 2 }), 'location');
   assert.equal(detectCompositeType({ foo: 1 }), 'object');
   assert.equal(flowSubject('d1', 'temp'), 'iot.data.d1.temp');
+});
+
+test('appendFlowTotal 只记录实测值', () => {
+  const now = Date.parse('2026-11-29T00:01:00Z');
+  assert.deepEqual(appendFlowTotal([], [], 2, now), []); // 还没有数据时不画点
+  let h = appendFlowTotal([], [m('d1', 't', 1, '2026-11-29T00:00:59Z', 2, 4), m('d2', 't', 1, '2026-11-29T00:00:59Z', 3, 8)], 2, now);
+  assert.deepEqual(h, [{ timestamp: now, rate: 5, latencyMs: 6 }]);
+  h = appendFlowTotal(h, [], 2, now + 1000); // 数据停止后记录 0
+  h = appendFlowTotal(h, [], 2, now + 2000);
+  assert.deepEqual(h.map((p) => p.rate), [0, 0]);
+  assert.deepEqual(h.map((p) => p.latencyMs), [null, null]);
+});
+
+test('rateByDevice 按设备汇总速率', () => {
+  const ts = '2026-11-29T00:00:00Z';
+  assert.deepEqual(rateByDevice([m('a', 't', 1, ts, 1), m('b', 't', 1, ts, 5), m('a', 'h', 1, ts, 2)]), [
+    { name: 'b', value: 5 }, { name: 'a', value: 3 },
+  ]);
 });

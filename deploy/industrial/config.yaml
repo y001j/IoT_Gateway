@@ -1,0 +1,49 @@
+# 生产模板。采集和输出在开局时按项目配置。
+gateway:
+  name: Maien Relay
+  log_level: info
+  http_port: 0
+  nats_url: embedded
+  embedded_nats_exclusive: true
+  plugins_dir: /var/lib/maien-gateway/plugins
+  require_pipeline_heartbeat: true
+  require_adapter_readiness: true
+  commands:
+    enabled: false
+    require_envelope: true
+  mqtt:
+    enabled: false
+  hot_reload:
+    enabled: false
+storage:
+  enabled: true
+  required: true
+  store_dir: /var/lib/maien-gateway/jetstream
+  max_disk: 2GB
+  sync_interval: 5s
+  raw:
+    max_age: 24h
+    max_bytes: 1GB
+  alerts:
+    enabled: true
+rule_engine:
+  enabled: true
+  rules_dir: /etc/maien-gateway/rules
+  matched_events: sampled
+  hot_reload:
+    enabled: true
+southbound:
+  adapters: []
+northbound:
+  sinks: []
+web_ui:
+  enabled: true
+  host: 127.0.0.1
+  port: 8081
+  auth:
+    password_min_length: 12
+    max_login_attempts: 5
+    lockout_duration: 15m
+database:
+  sqlite:
+    path: /var/lib/maien-gateway/auth.db

@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/iot-gateway/internal/southbound"
 )
 
 // PointWriter 设备写入接口（由 plugin.Manager 实现，运行时通过 SetPointWriter 注入）
@@ -145,7 +147,7 @@ func writeHasReset(config map[string]interface{}) bool {
 
 // writeState 一个 (规则, 目标数据点) 的写入状态
 type writeState struct {
-	last       string // 最近一次写入成功的值（JSON）
+	last       string // 最近一次收到应答或已可能下发的值（JSON）
 	hasLast    bool
 	pending    string // 已排队、尚未完成的值
 	hasPending bool
@@ -342,9 +344,10 @@ func (h *WriteActionHandler) worker(q chan writeJob) {
 func (h *WriteActionHandler) run(job writeJob) {
 	ctx, cancel := context.WithTimeout(h.ctx, job.timeout)
 	start := time.Now()
-	adapter, err := h.writer.WritePoint(ctx, job.adapter, job.deviceID, job.key, job.value)
+	actor := southbound.WriteActor{Source: "rule", RuleID: job.ruleID, RuleName: job.ruleName}
+	adapter, err := h.writer.WritePoint(southbound.WithWriteActor(ctx, actor), job.adapter, job.deviceID, job.key, job.value)
 	cancel()
-	h.finish(job, err == nil)
+	h.finish(job, err == nil || errors.Is(err, southbound.ErrWriteUncertain))
 	ev := log.Info()
 	if err != nil {
 		h.failed.Add(1)
@@ -357,7 +360,7 @@ func (h *WriteActionHandler) run(job writeJob) {
 		RawJSON("value", []byte(job.repr)).Dur("took", time.Since(start)).Msg("规则写入设备")
 }
 
-// finish 记录写入结果。失败时不更新 last，下次规则匹配会再次尝试（受 throttle 限制）
+// finish 记录已应答或可能已下发的写入，避免 on_change 重复发送结果未知的同值命令。
 func (h *WriteActionHandler) finish(job writeJob, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

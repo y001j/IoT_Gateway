@@ -13,9 +13,9 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/y001j/iot-gateway/internal/testutil"
+	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
 
 	_ "github.com/y001j/iot-gateway/internal/northbound/console"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 func freeTCPPort(t *testing.T) int {
@@ -27,7 +27,7 @@ func freeTCPPort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// TestRuntimeEndToEnd 用真实配置文件启动整个网关：mock 适配器 → 管道 → NATS → 规则引擎 → 告警，
+// TestRuntimeEndToEnd 用真实配置文件启动整个网关：test_source 适配器 → 管道 → NATS → 规则引擎 → 告警，
 // 并验证 /health、动作处理器注册和优雅停止。
 func TestRuntimeEndToEnd(t *testing.T) {
 	srv, nc := testutil.StartNATS(t)
@@ -65,16 +65,15 @@ rule_engine:
 southbound:
   adapters:
     - name: mock1
-      type: mock
+      type: test_source
       config:
         name: mock1
-        type: mock
+        type: test_source
         interval: 50ms
         data_points:
           - device_id: sensor-1
             key: temperature
-            min_value: 20
-            max_value: 30
+            value: 25.0
 northbound:
   sinks:
     - name: console1
@@ -102,7 +101,7 @@ web_ui:
 	}
 
 	if _, err := dataSub.NextMsg(5 * time.Second); err != nil {
-		t.Fatalf("mock 适配器的数据未发布到 iot.data: %v", err)
+		t.Fatalf("test_source 适配器的数据未发布到 iot.data: %v", err)
 	}
 	msg, err := alerts.NextMsg(5 * time.Second)
 	if err != nil {

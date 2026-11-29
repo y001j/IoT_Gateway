@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout/PageHeader';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Table,
@@ -25,6 +26,7 @@ import {
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table';
 import {
   PauseCircleOutlined,
+  PlusOutlined,
   ReloadOutlined,
   CheckCircleOutlined,
   ExclamationCircleOutlined,
@@ -34,6 +36,8 @@ import {
   WarningOutlined
 } from '@ant-design/icons';
 import { pluginService } from '../services/pluginService';
+import CreatePluginInstanceModal from '../components/plugins/CreatePluginInstanceModal';
+import { useAuthStore } from '../store/authStore';
 import PluginLogViewer from '../components/plugins/PluginLogViewer';
 import type {
   Plugin,
@@ -52,7 +56,10 @@ const { Option } = Select;
 const PluginsPage: React.FC = () => {
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [loading, setLoading] = useState(false);
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin');
+  const [createModalVisible, setCreateModalVisible] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [filterType, setFilterType] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('');
   const [pagination, setPagination] = useState({
@@ -113,6 +120,19 @@ const PluginsPage: React.FC = () => {
       setLoading(false);
     }
   }, [currentPage, pageSize, searchText, filterType, filterStatus]);
+
+  const showCreatedInstance = (name: string) => {
+    setCreateModalVisible(false);
+    message.success(`已创建实例 ${name}`);
+    setSearchInput(name);
+    setSearchText(name);
+    setFilterType('');
+    setFilterStatus('');
+    setPagination(prev => ({ ...prev, current: 1 }));
+    if (searchText === name && !filterType && !filterStatus && currentPage === 1) {
+      void fetchPlugins();
+    }
+  };
 
   // 获取插件统计
   const fetchPluginStats = async (pluginName: string) => {
@@ -414,56 +434,71 @@ const PluginsPage: React.FC = () => {
 
   return (
     <div>
-      <Title level={2}>插件管理</Title>
+      <PageHeader
+        title="插件管理"
+        description="管理采集适配器和输出连接器"
+        actions={isAdmin && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalVisible(true)}>
+            新增实例
+          </Button>
+        )}
+      />
+      {isAdmin && createModalVisible && (
+        <CreatePluginInstanceModal
+          onCreated={showCreatedInstance}
+          onCancel={() => setCreateModalVisible(false)}
+        />
+      )}
       
       {/* 操作栏 */}
       <Card style={{ marginBottom: 16 }}>
-        <Row gutter={16} align="middle">
-          <Col flex="auto">
-            <Space>
-              <Search
-                placeholder="搜索插件名称或描述"
-                allowClear
-                style={{ width: 300 }}
-                onSearch={setSearchText}
-                onClear={() => setSearchText('')}
-              />
-              <Select
-                placeholder="插件类型"
-                allowClear
-                style={{ width: 120 }}
-                value={filterType}
-                onChange={setFilterType}
-              >
-                <Option value="adapter">适配器</Option>
-                <Option value="sink">连接器</Option>
-              </Select>
-              <Select
-                placeholder="状态"
-                allowClear
-                style={{ width: 120 }}
-                value={filterStatus}
-                onChange={setFilterStatus}
-              >
-                <Option value="running">运行中</Option>
-                <Option value="stopped">已停止</Option>
-                <Option value="error">错误</Option>
-              </Select>
-            </Space>
-          </Col>
-          <Col>
-            <Space>
-              <Button icon={<ReloadOutlined />} onClick={fetchPlugins}>
-                刷新
-              </Button>
-            </Space>
-          </Col>
-        </Row>
+        <div className="page-toolbar">
+          <Space wrap>
+            <Search
+              placeholder="搜索插件名称或描述"
+              allowClear
+              style={{ width: 300 }}
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              onSearch={(value) => {
+                setSearchText(value);
+                setPagination(prev => ({ ...prev, current: 1 }));
+              }}
+            />
+            <Select
+              placeholder="插件类型"
+              allowClear
+              style={{ width: 120 }}
+              value={filterType}
+              onChange={setFilterType}
+            >
+              <Option value="adapter">适配器</Option>
+              <Option value="sink">连接器</Option>
+            </Select>
+            <Select
+              placeholder="状态"
+              allowClear
+              style={{ width: 120 }}
+              value={filterStatus}
+              onChange={setFilterStatus}
+            >
+              <Option value="running">运行中</Option>
+              <Option value="stopped">已停止</Option>
+              <Option value="error">错误</Option>
+            </Select>
+          </Space>
+          <Space wrap>
+            <Button icon={<ReloadOutlined />} onClick={fetchPlugins}>
+              刷新
+            </Button>
+          </Space>
+        </div>
       </Card>
 
       {/* 插件列表 */}
       <Card>
         <Table
+          scroll={{ x: 900 }}
           columns={columns}
           dataSource={plugins}
           rowKey="name"

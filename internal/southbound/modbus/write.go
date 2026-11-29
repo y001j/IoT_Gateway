@@ -1,29 +1,38 @@
 package modbus
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
 	"github.com/y001j/iot-gateway/internal/southbound"
 )
 
 var _ southbound.Writer = (*ModbusAdapter)(nil)
 
-func pointKey(deviceID, key string) string { return deviceID + "\x1f" + key }
+type registerPointID struct{ deviceID, key string }
+
+func pointKey(deviceID, key string) registerPointID { return registerPointID{deviceID, key} }
+
+var errBeforeModbusWrite = errors.New("命令尚未下发")
 
 // initWrite 建立可写寄存器索引并校验写入配置
 func (a *ModbusAdapter) initWrite() error {
 	a.busSem = make(chan struct{}, 1)
 	a.refreshCh = make(chan *readGroup, 16)
-	a.writables = map[string]register{}
-	a.groupOf = map[string]*readGroup{}
+	a.writables = map[registerPointID]register{}
+	a.groupOf = map[registerPointID]*readGroup{}
+	pointCounts := make(map[registerPointID]int)
+	for _, r := range a.registers {
+		pointCounts[pointKey(r.DeviceID, r.Key)]++
+	}
 	for _, g := range a.groups {
 		for _, m := range g.members {
 			a.groupOf[pointKey(m.DeviceID, m.Key)] = g
@@ -41,8 +50,8 @@ func (a *ModbusAdapter) initWrite() error {
 			return fmt.Errorf("%s: min 大于 max", where)
 		}
 		k := pointKey(r.DeviceID, r.Key)
-		if _, dup := a.writables[k]; dup {
-			return fmt.Errorf("%s: 设备 %s 的 %s 有多个可写寄存器，写入目标不明确", where, r.DeviceID, r.Key)
+		if pointCounts[k] > 1 {
+			return fmt.Errorf("%s: 设备 %s 的 %s 映射到多个寄存器，写入目标不明确", where, r.DeviceID, r.Key)
 		}
 		a.writables[k] = r
 	}
@@ -75,93 +84,114 @@ func (a *ModbusAdapter) lockBusCtx(ctx context.Context) error {
 	}
 }
 
-// WritablePoints 返回配置为可写的数据点
-func (a *ModbusAdapter) WritablePoints() []southbound.WritablePoint {
-	out := make([]southbound.WritablePoint, 0, len(a.writables))
+func registerDataType(r register) string {
+	switch {
+	case r.Type == "coil" || r.Type == "discrete_input" || r.Bit != nil:
+		return "bool"
+	case r.DataType == "string":
+		return "string"
+	case r.DataType != "float32" && r.DataType != "float64" && r.Scale == 1 && r.Offset == 0:
+		return "int"
+	default:
+		return "float"
+	}
+}
+
+// ConfiguredPoints 包括只读点位，适配器未连接时也可使用。
+func (a *ModbusAdapter) ConfiguredPoints() []southbound.ConfiguredPoint {
+	out := make([]southbound.ConfiguredPoint, 0, len(a.registers))
 	for _, r := range a.registers {
-		if !r.Writable {
-			continue
-		}
-		dt := "float"
-		switch {
-		case r.Type == "coil" || r.Bit != nil:
-			dt = "bool"
-		case r.DataType == "string":
-			dt = "string"
-		case r.DataType != "float32" && r.DataType != "float64" && r.Scale == 1 && r.Offset == 0:
-			dt = "int"
-		}
-		out = append(out, southbound.WritablePoint{
-			Adapter: a.Name(), DeviceID: r.DeviceID, Key: r.Key, DataType: dt,
-			Min: r.Min, Max: r.Max, Description: r.Description,
-		})
+		out = append(out, southbound.ConfiguredPoint{DeviceID: r.DeviceID, Key: r.Key,
+			DataType: registerDataType(r), Interval: r.interval, Writable: r.Writable, Description: r.Description})
 	}
 	return out
 }
 
-// WritePoint 写入一个可写数据点。值按寄存器配置反向换算：raw = (value - offset) / scale
+// WritablePoints 返回配置为可写的数据点。
+func (a *ModbusAdapter) WritablePoints() []southbound.WritablePoint {
+	out := make([]southbound.WritablePoint, 0, len(a.writables))
+	for _, r := range a.registers {
+		if r.Writable {
+			out = append(out, southbound.WritablePoint{Adapter: a.Name(), DeviceID: r.DeviceID, Key: r.Key,
+				DataType: registerDataType(r), Min: r.Min, Max: r.Max, Description: r.Description})
+		}
+	}
+	return out
+}
+
+// WritePoint 保留原有的单次写入接口。
 func (a *ModbusAdapter) WritePoint(ctx context.Context, deviceID, key string, value interface{}) error {
+	_, err := a.writePoint(ctx, deviceID, key, value, false)
+	return err
+}
+
+func (a *ModbusAdapter) WritePointVerified(ctx context.Context, deviceID, key string, value interface{}) (southbound.WriteResult, error) {
+	return a.writePoint(ctx, deviceID, key, value, true)
+}
+
+func (a *ModbusAdapter) writePoint(ctx context.Context, deviceID, key string, value interface{}, verify bool) (southbound.WriteResult, error) {
+	result := southbound.WriteResult{Status: southbound.WriteFailed}
 	r, ok := a.writables[pointKey(deviceID, key)]
 	if !ok {
-		return fmt.Errorf("%w: %s/%s", southbound.ErrPointNotWritable, deviceID, key)
+		return result, fmt.Errorf("%w: %s/%s", southbound.ErrPointNotWritable, deviceID, key)
 	}
-	// 先在锁外完成值的转换和校验，非法的值不占用总线
 	var op func() error
+	var expected []byte
+	var expectedBit bool
 	switch {
-	case r.Type == "coil":
+	case r.Type == "coil" || r.Bit != nil:
 		b, err := toBool(value)
 		if err != nil {
-			return err
+			return result, err
 		}
-		v := uint16(0)
-		if b {
-			v = 0xFF00
+		expectedBit = b
+		if r.Type == "coil" {
+			v := uint16(0)
+			if b {
+				v = 0xFF00
+			}
+			op = func() error { _, err := a.client.WriteSingleCoil(r.Address, v); return err }
+		} else {
+			op = func() error { return a.writeBit(ctx, r, b) }
 		}
-		op = func() error { _, err := a.client.WriteSingleCoil(r.Address, v); return err }
-	case r.Bit != nil:
-		b, err := toBool(value)
-		if err != nil {
-			return err
-		}
-		op = func() error { return a.writeBit(r, b) }
 	default:
 		data, err := encodeRegisterValue(r, value)
 		if err != nil {
-			return err
+			return result, err
 		}
+		expected = data
 		op = func() error { return a.writeRegisters(r, data) }
 	}
 
 	if err := a.lockBusCtx(ctx); err != nil {
-		return fmt.Errorf("等待总线超时: %w", err)
+		return result, fmt.Errorf("等待总线超时: %w", err)
+	}
+	defer a.unlockBus()
+	if err := ctx.Err(); err != nil {
+		return result, err
 	}
 	if !a.connected.Load() {
-		a.unlockBus()
-		return southbound.ErrNotConnected
+		return result, southbound.ErrNotConnected
 	}
 	if a.setSlave != nil {
 		a.setSlave(r.slaveID)
 	}
-	start := time.Now()
-	err := op()
-	if err != nil {
-		switch a.classifyError(err) {
-		case errConnection:
-			a.closeConn() // 采集协程会按退避时间重连
-		case errNoResponse:
-			a.resetTransport()
+	if err := op(); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return result, err
 		}
+		if a.handleWriteIOError(err) != errException && !errors.Is(err, errBeforeModbusWrite) {
+			result.Status = southbound.WriteUnknown
+		}
+		return result, err
 	}
-	a.unlockBus()
-
-	ev := log.Info()
-	if err != nil {
-		ev = log.Warn().Err(err)
-	}
-	ev.Str("name", a.Name()).Uint8("slave_id", r.slaveID).Str("device_id", deviceID).Str("key", key).
-		Uint16("address", r.Address).Interface("value", value).Dur("took", time.Since(start)).Msg("Modbus写入")
-	if err != nil {
-		return err
+	result.Status = southbound.WriteAcknowledged
+	if verify {
+		if ctx.Err() != nil {
+			result.Detail = "设备已应答，读回前请求超时"
+		} else {
+			result = a.verifyWrite(r, expected, expectedBit)
+		}
 	}
 	if g := a.groupOf[pointKey(deviceID, key)]; g != nil && a.refreshCh != nil {
 		select {
@@ -169,7 +199,47 @@ func (a *ModbusAdapter) WritePoint(ctx context.Context, deviceID, key string, va
 		default:
 		}
 	}
-	return nil
+	return result, nil
+}
+
+func (a *ModbusAdapter) handleWriteIOError(err error) errKind {
+	kind := a.classifyError(err)
+	switch kind {
+	case errConnection:
+		a.closeConn()
+	case errNoResponse:
+		a.resetTransport()
+	}
+	return kind
+}
+
+func (a *ModbusAdapter) verifyWrite(r register, expected []byte, expectedBit bool) southbound.WriteResult {
+	result := southbound.WriteResult{Status: southbound.WriteAcknowledged}
+	g := readGroup{regType: r.Type, start: r.Address, count: registerWidth(r.ModbusRegister)}
+	raw, err := a.readGroup(&g)
+	if err != nil {
+		a.handleWriteIOError(err)
+		result.Detail = "设备已应答，读回失败: " + err.Error()
+		return result
+	}
+	value, _, err := extractValue(raw, &g, r)
+	if err != nil {
+		result.Detail = err.Error()
+		return result
+	}
+	at := time.Now()
+	result.ReadAt = &at
+	result.ReadValue = value
+	// 比较实际写入的寄存器字节，保留缩放、舍入及浮点编码的语义。
+	match := len(raw) >= len(expected) && bytes.Equal(raw[:len(expected)], expected)
+	if expected == nil {
+		match = value == expectedBit
+	}
+	result.Status = southbound.WriteMismatch
+	if match {
+		result.Status = southbound.WriteVerified
+	}
+	return result
 }
 
 // writeRegisters 写保持寄存器：单个 16 位寄存器默认用 FC06，其余用 FC16
@@ -183,14 +253,14 @@ func (a *ModbusAdapter) writeRegisters(r register, data []byte) error {
 }
 
 // writeBit 读-改-写：读出寄存器，修改指定的位后写回（调用方持有总线锁，期间不会有其他请求插入）
-func (a *ModbusAdapter) writeBit(r register, on bool) error {
+func (a *ModbusAdapter) writeBit(ctx context.Context, r register, on bool) error {
 	width := getRegisterCount(r.DataType)
 	raw, err := a.client.ReadHoldingRegisters(r.Address, width)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errBeforeModbusWrite, err)
 	}
 	if len(raw) < int(width)*2 {
-		return fmt.Errorf("读取寄存器返回的数据长度不足")
+		return fmt.Errorf("%w: 读取寄存器返回的数据长度不足", errBeforeModbusWrite)
 	}
 	b := reorder(raw[:int(width)*2], r.ByteOrder) // 转为大端
 	var v uint64
@@ -216,6 +286,9 @@ func (a *ModbusAdapter) writeBit(r register, on bool) error {
 		binary.BigEndian.PutUint32(out, uint32(v)) // #nosec G115 -- 来自 32 位寄存器
 	default:
 		binary.BigEndian.PutUint64(out, v)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return a.writeRegisters(r, reorder(out, r.ByteOrder))
 }

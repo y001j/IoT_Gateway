@@ -84,8 +84,8 @@ type ModbusAdapter struct {
 
 	// 写入：采集协程和写入请求共用一个连接，切换从站地址和发送请求必须在同一把锁内完成
 	busSem    chan struct{}
-	writables map[string]register   // device_id + key → 可写寄存器
-	groupOf   map[string]*readGroup // device_id + key → 所在的读取分组（写入后立即重新采集）
+	writables map[registerPointID]register   // device_id + key → 可写寄存器
+	groupOf   map[registerPointID]*readGroup // device_id + key → 所在的读取分组（写入后立即重新采集）
 	refreshCh chan *readGroup
 
 	mutex     sync.Mutex

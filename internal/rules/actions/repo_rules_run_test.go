@@ -11,67 +11,39 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/viper"
 	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/composite_mock"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 	"github.com/y001j/iot-gateway/internal/testutil"
 )
 
-// collectRepoConfigPoints 用仓库 config.yaml 中的模拟适配器生成数据（缩短采集间隔）
-func collectRepoConfigPoints(t *testing.T) []model.Point {
-	t.Helper()
-	v := viper.New()
-	v.SetConfigFile("../../../config.yaml")
-	if err := v.ReadInConfig(); err != nil {
-		t.Skipf("无法读取 config.yaml: %v", err)
-	}
-	list, _ := v.Get("southbound.adapters").([]interface{})
-	ch := make(chan model.Point, 10000)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var adapters []southbound.Adapter
-	for _, item := range list {
-		cfg, _ := item.(map[string]interface{})
-		typ, _ := cfg["type"].(string)
-		if typ != "mock" && typ != "composite_mock" {
-			continue
-		}
-		inner, _ := cfg["config"].(map[string]interface{})
-		inner["interval"] = "20ms"
-		data, _ := json.Marshal(inner)
-		a, ok := southbound.Create(typ)
-		if !ok {
-			t.Fatalf("未注册的适配器类型 %s", typ)
-		}
-		if err := a.Init(data); err != nil {
-			t.Fatalf("初始化 %v 失败: %v", cfg["name"], err)
-		}
-		if err := a.Start(ctx, ch); err != nil {
-			t.Fatal(err)
-		}
-		adapters = append(adapters, a)
-	}
-	time.Sleep(500 * time.Millisecond)
-	for _, a := range adapters {
-		_ = a.Stop()
-	}
+// repoRulePoints 为规则示例提供确定性的标量和复合值，覆盖实际发布到 NATS 的数据结构。
+func repoRulePoints() []model.Point {
 	var points []model.Point
-	for {
-		select {
-		case p := <-ch:
+	now := time.Now()
+	for i := 0; i < 24; i++ {
+		v := float64(i)
+		batch := []model.Point{
+			model.NewPoint("temperature", "temp_sensor_01", 20+v, model.TypeFloat),
+			model.NewPoint("humidity", "temp_sensor_01", 45+2*v, model.TypeFloat),
+			model.NewPoint("pressure", "pressure_sensor_01", 900+8*v, model.TypeFloat),
+			model.NewPoint("altitude", "pressure_sensor_01", 80*v, model.TypeFloat),
+			model.NewPoint("vibration", "vibration_sensor_01", v/3, model.TypeFloat),
+			model.NewPoint("rotation_speed", "vibration_sensor_01", 1000+120*v, model.TypeFloat),
+			model.NewPoint("location", "gps_tracker_01", &model.LocationData{Latitude: 39.9042 + v/1000, Longitude: 116.4074, Altitude: 45, Speed: 2 * v}, model.TypeLocation),
+			model.NewPoint("acceleration", "accelerometer_01", &model.Vector3D{X: v/2 - 4, Y: 3, Z: 6}, model.TypeVector3D),
+			model.NewPoint("color_reading", "rgb_sensor_01", &model.ColorData{R: 160, G: 60, B: 70, A: 255}, model.TypeColor),
+			model.NewPoint("signal_vector", "vector_sensor_01", &model.VectorData{Dimension: 5, Values: []float64{v, 15, 25, 35, 45}, Unit: "voltage"}, model.TypeVector),
+			model.NewPoint("measurement_array", "array_sensor_01", &model.ArrayData{Size: 8, Values: []interface{}{v + 10, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0}, DataType: "float", Unit: "celsius"}, model.TypeArray),
+		}
+		for _, p := range batch {
+			p.Timestamp = now.Add(time.Duration(i) * 20 * time.Millisecond)
 			points = append(points, p)
-		default:
-			return points
 		}
 	}
+	return points
 }
 
-// TestRepoRulesRunWithoutActionErrors 仓库中的示例规则（包括禁用的）在仓库配置产生的数据上
-// 执行时不应出现动作错误。以前很多示例规则缺少参数或使用了不存在的转换类型，
-// 网关运行时每秒产生大量"动作执行失败"错误日志。
+// TestRepoRulesRunWithoutActionErrors 用代表性数据验证仓库示例规则。
 func TestRepoRulesRunWithoutActionErrors(t *testing.T) {
 	if _, err := os.Stat("../../../rules"); err != nil {
 		t.Skip("rules 目录不存在")
@@ -80,10 +52,7 @@ func TestRepoRulesRunWithoutActionErrors(t *testing.T) {
 	if err := mgr.LoadRules(); err != nil {
 		t.Fatal(err)
 	}
-	points := collectRepoConfigPoints(t)
-	if len(points) == 0 {
-		t.Fatal("没有生成数据")
-	}
+	points := repoRulePoints()
 	// 规则引擎实际收到的是经过 NATS（JSON）传输的数据点，复合值反序列化后是 map
 	for _, p := range points[:len(points):len(points)] {
 		data, err := json.Marshal(p)

@@ -6,38 +6,34 @@ import (
 
 // AdapterStatus 适配器状态信息
 type AdapterStatus struct {
-	Name             string                 `json:"name"`              // 适配器名称
-	Type             string                 `json:"type"`              // 适配器类型
-	Status           string                 `json:"status"`            // 运行状态: "running", "stopped", "error"
-	Health           string                 `json:"health"`            // 健康状态: "healthy", "degraded", "unhealthy"
-	HealthMessage    string                 `json:"health_message"`    // 健康状态描述
-	StartTime        *time.Time             `json:"start_time"`        // 启动时间
-	LastDataTime     *time.Time             `json:"last_data_time"`    // 最后数据时间
-	ConnectionUptime int64                  `json:"connection_uptime"` // 连接正常运行时间(秒)
-	DataPointsCount  int64                  `json:"data_points_count"` // 数据点总数
-	ErrorsCount      int64                  `json:"errors_count"`      // 错误总数
-	LastError        string                 `json:"last_error"`        // 最后错误信息
-	ResponseTimeMS   float64                `json:"response_time_ms"`  // 平均响应时间(毫秒)
-	Config           map[string]interface{} `json:"config,omitempty"`  // 配置信息(敏感信息已脱敏)
-	Tags             map[string]string      `json:"tags"`              // 标签信息
+	Name             string     `json:"name"`              // 适配器名称
+	Type             string     `json:"type"`              // 适配器类型
+	Status           string     `json:"status"`            // 运行状态: "running", "stopped", "error"
+	Health           string     `json:"health"`            // 健康状态: "healthy", "degraded", "unhealthy"
+	HealthMessage    string     `json:"health_message"`    // 健康状态描述
+	StartTime        *time.Time `json:"start_time"`        // 启动时间
+	LastDataTime     *time.Time `json:"last_data_time"`    // 最后数据时间
+	ConnectionUptime int64      `json:"connection_uptime"` // 连接正常运行时间(秒)
+	DataPointsCount  int64      `json:"data_points_count"` // 数据点总数
+	ErrorsCount      int64      `json:"errors_count"`      // 错误总数
+	LastError        string     `json:"last_error"`        // 最后错误信息
+	ResponseTimeMS   float64    `json:"response_time_ms"`  // 平均响应时间(毫秒)
 }
 
 // SinkStatus 输出连接器状态信息
 type SinkStatus struct {
-	Name              string                 `json:"name"`               // 连接器名称
-	Type              string                 `json:"type"`               // 连接器类型
-	Status            string                 `json:"status"`             // 运行状态: "running", "stopped", "error"
-	Health            string                 `json:"health"`             // 健康状态: "healthy", "degraded", "unhealthy"
-	HealthMessage     string                 `json:"health_message"`     // 健康状态描述
-	StartTime         *time.Time             `json:"start_time"`         // 启动时间
-	LastPublishTime   *time.Time             `json:"last_publish_time"`  // 最后发布时间
-	ConnectionUptime  int64                  `json:"connection_uptime"`  // 连接正常运行时间(秒)
-	MessagesPublished int64                  `json:"messages_published"` // 发布消息总数
-	ErrorsCount       int64                  `json:"errors_count"`       // 错误总数
-	LastError         string                 `json:"last_error"`         // 最后错误信息
-	ResponseTimeMS    float64                `json:"response_time_ms"`   // 平均响应时间(毫秒)
-	Config            map[string]interface{} `json:"config,omitempty"`   // 配置信息(敏感信息已脱敏)
-	Tags              map[string]string      `json:"tags"`               // 标签信息
+	Name              string     `json:"name"`               // 连接器名称
+	Type              string     `json:"type"`               // 连接器类型
+	Status            string     `json:"status"`             // 运行状态: "running", "stopped", "error"
+	Health            string     `json:"health"`             // 健康状态: "healthy", "degraded", "unhealthy"
+	HealthMessage     string     `json:"health_message"`     // 健康状态描述
+	StartTime         *time.Time `json:"start_time"`         // 启动时间
+	LastPublishTime   *time.Time `json:"last_publish_time"`  // 最后发布时间
+	ConnectionUptime  int64      `json:"connection_uptime"`  // 连接正常运行时间(秒)
+	MessagesPublished int64      `json:"messages_published"` // 发布消息总数
+	ErrorsCount       int64      `json:"errors_count"`       // 错误总数
+	LastError         string     `json:"last_error"`         // 最后错误信息
+	ResponseTimeMS    float64    `json:"response_time_ms"`   // 平均响应时间(毫秒)
 }
 
 // DataFlowMetrics 数据流指标
@@ -68,54 +64,20 @@ type ConnectionOverview struct {
 	TopAdaptersByTraffic  []DataFlowMetrics `json:"top_adapters_by_traffic"`   // 流量最高的适配器
 }
 
-// AdapterDiagnostics 适配器诊断信息
+// AdapterDiagnostics 适配器诊断结果：每一项都来自实例的实际状态。
+// 以前还返回写死的连接测试和性能测试结果（吞吐 100 点/秒、延迟 10ms），与适配器无关
 type AdapterDiagnostics struct {
-	AdapterName      string                  `json:"adapter_name"`      // 适配器名称
-	ConnectionTest   *ConnectionTestResult   `json:"connection_test"`   // 连接测试结果
-	ConfigValidation *ConfigValidationResult `json:"config_validation"` // 配置验证结果
-	HealthChecks     []HealthCheckResult     `json:"health_checks"`     // 健康检查结果
-	PerformanceTest  *PerformanceTestResult  `json:"performance_test"`  // 性能测试结果
-	Recommendations  []string                `json:"recommendations"`   // 优化建议
+	AdapterName     string              `json:"adapter_name"`    // 实例名称
+	HealthChecks    []HealthCheckResult `json:"health_checks"`   // 检查结果
+	Recommendations []string            `json:"recommendations"` // 处理建议（只针对未通过的检查）
 }
 
-// ConnectionTestResult 连接测试结果
-type ConnectionTestResult struct {
-	Success      bool                   `json:"success"`       // 测试是否成功
-	ResponseTime time.Duration          `json:"response_time"` // 响应时间
-	Error        string                 `json:"error"`         // 错误信息
-	Details      map[string]interface{} `json:"details"`       // 详细信息
-	Timestamp    time.Time              `json:"timestamp"`     // 测试时间
-}
-
-// ConfigValidationResult 配置验证结果
-type ConfigValidationResult struct {
-	Valid       bool      `json:"valid"`       // 配置是否有效
-	Errors      []string  `json:"errors"`      // 错误列表
-	Warnings    []string  `json:"warnings"`    // 警告列表
-	Suggestions []string  `json:"suggestions"` // 建议列表
-	Timestamp   time.Time `json:"timestamp"`   // 验证时间
-}
-
-// HealthCheckResult 健康检查结果
+// HealthCheckResult 单项检查结果
 type HealthCheckResult struct {
-	CheckName string                 `json:"check_name"` // 检查项名称
-	Status    string                 `json:"status"`     // 状态: "pass", "warn", "fail"
-	Message   string                 `json:"message"`    // 状态消息
-	Duration  time.Duration          `json:"duration"`   // 检查耗时
-	Timestamp time.Time              `json:"timestamp"`  // 检查时间
-	Details   map[string]interface{} `json:"details"`    // 详细信息
-}
-
-// PerformanceTestResult 性能测试结果
-type PerformanceTestResult struct {
-	ThroughputPerSec float64       `json:"throughput_per_sec"` // 吞吐量/秒
-	AvgLatency       time.Duration `json:"avg_latency"`        // 平均延迟
-	MaxLatency       time.Duration `json:"max_latency"`        // 最大延迟
-	MinLatency       time.Duration `json:"min_latency"`        // 最小延迟
-	ErrorRate        float64       `json:"error_rate"`         // 错误率
-	TestDuration     time.Duration `json:"test_duration"`      // 测试持续时间
-	SampleCount      int           `json:"sample_count"`       // 采样数量
-	Timestamp        time.Time     `json:"timestamp"`          // 测试时间
+	CheckName string    `json:"check_name"` // 检查项名称
+	Status    string    `json:"status"`     // 状态: "pass", "warn", "fail"
+	Message   string    `json:"message"`    // 状态消息
+	Timestamp time.Time `json:"timestamp"`  // 检查时间
 }
 
 // AdapterStatusListResponse 适配器状态列表响应
@@ -135,7 +97,8 @@ type DataFlowMetricsResponse struct {
 		Metrics     []DataFlowMetrics `json:"metrics"`
 		TimeRange   string            `json:"time_range"`   // 时间范围
 		Granularity string            `json:"granularity"`  // 粒度
-		TotalPoints int               `json:"total_points"` // 总数据点数
+		TotalPoints int               `json:"total_points"` // 返回的序列数
+		TotalSeries int               `json:"total_series"` // 截断前的序列数
 	} `json:"data"`
 }
 

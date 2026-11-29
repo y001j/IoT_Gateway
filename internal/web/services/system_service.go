@@ -33,6 +33,7 @@ type systemService struct {
 	mainConfigPath    string              // 主配置文件路径
 	monitoringService *monitoring.Service // 监控服务
 	gatewayMetrics    *metrics.LightweightMetrics
+	healthProvider    func() (string, []models.Check) // 网关组件健康状态
 }
 
 // SetGatewayMetrics 注入网关的运行指标（数据速率、连接数等）。以前系统服务拿不到这些指标，
@@ -120,11 +121,9 @@ func (s *systemService) GetMetrics() (*models.SystemMetrics, error) {
 		metrics.NetworkInBytes = sm.NetworkInBytes
 		metrics.NetworkOutBytes = sm.NetworkOutBytes
 	}
-	if s.monitoringService != nil && s.monitoringService.IsStarted() {
+	if lm == nil && s.monitoringService != nil && s.monitoringService.IsStarted() {
 		if sys, err := s.monitoringService.GetSystemMetrics(); err == nil {
-			if lm == nil {
-				metrics.Timestamp = sys.Timestamp
-			}
+			metrics.Timestamp = sys.Timestamp
 			metrics.CPUUsage = sys.CPUUsage
 			metrics.MemoryUsage = sys.MemoryUsage
 			metrics.MemoryUsedBytes = utils.SaturatingInt64(sys.MemoryUsageBytes)
@@ -139,37 +138,23 @@ func (s *systemService) GetMetrics() (*models.SystemMetrics, error) {
 	return metrics, nil
 }
 
-// GetHealth 获取健康检查
-func (s *systemService) GetHealth() (*models.HealthCheck, error) {
-	checks := []models.Check{
-		{
-			Name:     "database",
-			Status:   "healthy",
-			Message:  "Database connection is healthy",
-			Duration: "2ms",
-		},
-		{
-			Name:     "cache",
-			Status:   "healthy",
-			Message:  "Cache is responding",
-			Duration: "1ms",
-		},
-		{
-			Name:     "disk_space",
-			Status:   "healthy",
-			Message:  "Disk space is sufficient",
-			Duration: "0ms",
-		},
-	}
+// SetHealthProvider 注入网关组件健康状态的来源
+func (s *systemService) SetHealthProvider(fn func() (string, []models.Check)) {
+	s.healthProvider = fn
+}
 
+// GetHealth 返回网关组件的健康状态。以前固定返回数据库、缓存、磁盘三项"健康"，并没有做任何检查
+func (s *systemService) GetHealth() (*models.HealthCheck, error) {
 	health := &models.HealthCheck{
 		Service:   "iot-gateway-web",
-		Status:    "healthy",
+		Status:    "unknown",
 		Timestamp: time.Now(),
 		Version:   "1.0.0",
-		Checks:    checks,
+		Checks:    []models.Check{},
 	}
-
+	if s.healthProvider != nil {
+		health.Status, health.Checks = s.healthProvider()
+	}
 	return health, nil
 }
 

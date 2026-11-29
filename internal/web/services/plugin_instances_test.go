@@ -19,9 +19,9 @@ func TestPluginServiceListsControllableInstances(t *testing.T) {
 	fakeCredential := fmt.Sprintf("test-%d", time.Now().UnixNano())
 	v := viper.New()
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "temp_sensors", "type": "mock",
-		"config": map[string]interface{}{"name": "temp_sensors", "type": "mock", "interval": "50ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "min_value": 1.0, "max_value": 2.0}}},
+		"name": "temp_sensors", "type": "test_source",
+		"config": map[string]interface{}{"name": "temp_sensors", "type": "test_source", "interval": "50ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "s1", "key": "temp", "value": 1.5}}},
 	}})
 	v.Set("northbound.sinks", []interface{}{
 		map[string]interface{}{"name": "console1", "type": "console", "params": map[string]interface{}{}},
@@ -55,7 +55,7 @@ func TestPluginServiceListsControllableInstances(t *testing.T) {
 	for _, p := range list {
 		byName[p.Name] = p
 	}
-	if p := byName["temp_sensors"]; p.Type != "adapter" || p.PluginType != "mock" || p.Status != "running" || !p.Enabled || p.Mode != "builtin" {
+	if p := byName["temp_sensors"]; p.Type != "adapter" || p.PluginType != "test_source" || p.Status != "running" || !p.Enabled || p.Mode != "builtin" {
 		t.Fatalf("temp_sensors = %+v", p)
 	}
 	if p := byName["console1"]; p.Type != "sink" || p.Status != "running" {
@@ -97,7 +97,7 @@ func TestPluginServiceListsControllableInstances(t *testing.T) {
 	if status("console1") != "running" {
 		t.Fatal("重启后应为 running")
 	}
-	if _, err := svc.GetPlugin("mock"); err == nil {
+	if _, err := svc.GetPlugin("test_source"); err == nil {
 		t.Fatal("类型名不是实例，应返回不存在")
 	}
 
@@ -140,11 +140,11 @@ func TestMaskSecretsNested(t *testing.T) {
 // 配置校验与保存交给插件管理器；兼容前端的 {"config": {...}} 包装
 func TestPluginServiceValidateAndUpdateConfig(t *testing.T) {
 	v := viper.New()
-	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m1", "type": "mock",
+	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m1", "type": "test_source",
 		"config": map[string]interface{}{"interval": "1s", "data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k"}}}}})
 	pm := plugin.NewManager(t.TempDir(), nil, v)
 	svc, _ := NewPluginService(pm)
-	ok, err := svc.ValidatePluginConfig("m1", map[string]interface{}{"config": map[string]interface{}{"name": "m1", "type": "mock",
+	ok, err := svc.ValidatePluginConfig("m1", map[string]interface{}{"config": map[string]interface{}{"name": "m1", "type": "test_source",
 		"config": map[string]interface{}{"interval": "2s", "data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k"}}}}})
 	if err != nil || !ok.Valid {
 		t.Fatalf("合法配置应通过: %+v %v", ok, err)

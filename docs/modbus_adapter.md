@@ -7,10 +7,10 @@
 仓库带了一个 Modbus TCP 模拟器，模拟一台冷水机组（从站 1）和一台电表（从站 2），寄存器布局见 `cmd/tools/modbus-sim/main.go` 开头的注释：
 
 ```bash
-go run ./cmd/tools/modbus-sim          # 监听 127.0.0.1:1502
+go run ./cmd/tools/southbound-sim      # Modbus TCP 监听 127.0.0.1:1503
 ```
 
-`config.yaml` 中的 `modbus_demo` 实例连接这个模拟器，默认 `enabled: false`。启动网关后在“插件管理”页面找到 `modbus_demo`，点“启动”；数据点在“设备控制”页面可以写入（温度设定、压缩机频率、远程模式、水泵启停）。
+`config.yaml` 中的 `modbus_demo` 实例连接这个模拟器，默认 `enabled: false`。可在「设备管理 → 设备模拟器」启动 Modbus TCP 并同时启动采集。若已在命令行运行模拟器，可在「插件管理」启动 `modbus_demo`。数据点在“设备管理”页面打开设备后可以写入（温度设定、压缩机频率、远程模式、水泵启停）。如需只运行 Modbus TCP，可运行 `go run ./cmd/tools/modbus-sim -addr 127.0.0.1:1503`。
 
 > 插件页面只列出 `config.yaml` 中配置的实例，没有配置 Modbus 实例时页面上看不到它。
 
@@ -161,12 +161,19 @@ southbound:
 
 ### 写入入口
 
-**Web 界面 / HTTP 接口**：左侧菜单“设备控制”列出所有可写数据点，写入前需要确认。接口：
+**Web 界面 / HTTP 接口**：在「设备管理」里按设备打开详情。停用、等待采集和只读的设备也列在页面，点位详情会显示最近采集值、采集时间和是否过期。Modbus、MQTT 和 HTTP 从点位配置列出设备；网关也从适配器实际采集到的数据发现设备。最新值按适配器实例、设备 ID 和点位分别缓存，最多保留 10,000 个点位，网关重启后重新采集；超过 4 KiB 的单值不在页面缓存。缓存独立于历史存储。周期采集点位的过期阈值为三倍采集周期（至少 15 秒），其他点位为两分钟。采集状态依据最近收数时间。
 
-- `GET /api/v1/control/points`：可写数据点列表（登录即可查看）
-- `POST /api/v1/control/write`：写入，需要 operator 或 admin 角色。请求体 `{"device_id": "chiller_1", "key": "setpoint", "value": 12.5}`；多个适配器有同名数据点时加上 `"adapter"`。错误码：404 数据点不可写，400 值无效，503 设备未连接，504 超时，502 设备返回错误或无响应
+- `GET /api/v1/devices`：设备列表，支持 `search`、`protocol`、`status`、`page`、`page_size`。用 `GET /api/v1/devices/detail?adapter=modbus_demo&device_id=chiller_1` 查询设备详情。
+- `POST /api/v1/devices`（管理员）：选择已有南向适配器，按 `adapter` 和 `device_id` 登记设备，可同时设置 `name`、`location`、`group`、`notes`。即使设备尚未上报也会出现在清单。南向适配器选项由 `GET /api/v1/devices/adapters` 提供，采集地址和点位在插件管理中配置。
+- `DELETE /api/v1/devices?adapter=…&device_id=…&revision=…`（管理员）：从清单移除设备，撤销 Web 控制和台账授权。采集配置、已有规则和历史记录保留。自动发现的数据不会恢复清单条目，重新新增相同适配器和设备 ID 可以恢复管理。版本过期时返回 409。
+- `GET /api/v1/control/points`：运行中适配器的可写点位，登录即可查看。
+- `POST /api/v1/control/write`：写入。请求体 `{"adapter":"modbus_demo","device_id":"chiller_1","key":"setpoint","value":12.5}`。若省略 `adapter`，同名目标必须唯一。管理员可以控制已配置为可写的点位；操作员需在该设备的台账中得到整台设备或指定点位授权。超出权限返回 403，非法参数返回 400，点位不存在或不可写返回 404，设备未连接或控制记录库不可用返回 503，超时返回 504，其他设备错误返回 502。
+- `GET /api/v1/control/records`：按 `adapter`、`device_id`、`source`、`from`、`to` 分页查询（时间格式 RFC3339）。管理员可看全部来源，操作员可看自己提交的 Web 记录。
+- `GET/PUT /api/v1/devices/profile`：管理员按 `adapter` 和 `device_id` 读取或保存名称、位置、分组、备注及点位授权。保存时带上读取的 `revision`，遇到并发修改返回 409。授权的 `keys` 为空表示该设备全部可写点位。
 
-每次写入（无论成功失败）都会记录一条日志，字段 `audit=device_write`，包含用户、客户端 IP、设备、数据点、写入值和耗时。
+Modbus 收到写入应答后会在同一连接上立即读回目标点位。读回使用线上编码后的值比较，缩放和舍入后的正常值可以确认一致。页面区分「读回一致」「读回不一致」「设备已应答」「结果未知」和「写入失败」。无写入应答时，设备可能已执行命令；请先查看最新采集值和控制记录再决定是否重发。读回记录只验证目标点位的值，设备后续响应以采集数据为准。
+
+Web、规则和 NATS 写入共用 `$IOT_GATEWAY_DATA_DIR/devices.db`（默认 `./data/devices.db`）。网关在下发命令前保存记录，完成后补上应答、读回或错误；最近 10,000 条控制记录以及设备台账和授权可跨网关重启保留。数据库不可用时，网关会拒绝下发命令。
 
 **NATS 请求/响应**（默认关闭）：
 
@@ -178,7 +185,7 @@ gateway:
     timeout: 10s             # 默认
 ```
 
-向 `iot.cmd.write.<device>.<key>` 发送请求（设备 ID 和键按 `model.EncodeSubjectToken` 转义），请求体 `{"value": 12.5}`，可选 `"adapter"`；响应 `{"ok": true, "adapter": "..."}` 或 `{"ok": false, "error": "..."}`。同一订阅上的命令按顺序执行。
+向 `iot.cmd.write.<device>.<key>` 发送请求（设备 ID 和键按 `model.EncodeSubjectToken` 转义），请求体 `{"value": 12.5}`，可选 `"adapter"`；响应包含 `ok`、`adapter` 或 `error`，以及有效写入请求的 `result`（控制记录，含 `status` 和可用的读回值）。同一订阅上的命令按顺序执行。
 
 ```bash
 nats req iot.cmd.write.chiller_1.setpoint '{"value": 12.5}'

@@ -18,17 +18,16 @@
         "add_tags": {
           "vector3d_processed": "true"
         },
-        "field": "value.magnitude",
         "output_key": "rounded_magnitude",
         "precision": 3,
-        "type": "round"
+        "type": "vector_magnitude"
       }
     },
     {
       "type": "alert",
       "config": {
         "level": "warning",
-        "message": "设备{{.DeviceID}}加速度异常: {{.value.magnitude}}m/s²"
+        "message": "设备{{.DeviceID}}加速度异常: {{.Value}}m/s²"
       }
     }
   ],

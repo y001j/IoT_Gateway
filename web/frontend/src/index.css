@@ -1,99 +1,34 @@
-/* 全局样式重置 */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+:root {
+  font-family: "Aptos", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #15283e;
+  background: #f1f5f9;
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background-color: #F5F8FF;
+  --ink: #15283e;
+  --muted: #526479;
+  --surface: #fff;
+  --canvas: #f1f5f9;
+  --line: #dce5ee;
+  --navy: #101f35;
+  --signal: #1554d1;
+  --signal-light: #a8d9ff;
+  --panel-gap: clamp(12px, 1.5vw, 22px);
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+#root { min-height: 100vh; }
+code { font-family: "SFMono-Regular", Consolas, monospace; }
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #2271e6;
+  outline-offset: 3px;
 }
 
-/* 应用全局样式 */
-#root {
-  min-height: 100vh;
-}
-
-.app-layout {
-  min-height: 100vh;
-}
-
-/* 自定义滚动条 */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #C7D8F5;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #0066FF;
-}
-
-/* Ant Design 主题定制 - 移除默认深蓝背景 */
-.ant-layout-sider {
-  background: transparent !important;
-}
-
-.ant-menu-dark {
-  background: transparent !important;
-}
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .ant-layout-sider {
-    position: fixed !important;
-    z-index: 100;
-    height: 100vh;
-  }
-  
-  .ant-layout-content {
-    margin-left: 0 !important;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
   }
 }
-
-/* 工具类 */
-.text-center {
-  text-align: center;
-}
-
-.mt-16 {
-  margin-top: 16px;
-}
-
-.mb-16 {
-  margin-bottom: 16px;
-}
-
-.p-24 {
-  padding: 24px;
-}
-
-.full-width {
-  width: 100%;
-}
-
-.flex-center {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-} 

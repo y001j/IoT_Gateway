@@ -20,9 +20,9 @@ export const AlertStatsDashboard: React.FC<AlertStatsDashboardProps> = ({ stats,
 
   return (
     <Card title="告警统计" style={{ marginBottom: 16 }} loading={loading}>
-      <Row gutter={16}>
+      <Row gutter={[12, 12]}>
         {/* 总览统计 */}
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Statistic
             title="总告警数"
             value={stats.total}
@@ -30,24 +30,16 @@ export const AlertStatsDashboard: React.FC<AlertStatsDashboardProps> = ({ stats,
             valueStyle={{ color: '#1890ff' }}
           />
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Statistic
             title="活跃告警"
             value={stats.active}
             prefix={<ExclamationCircleOutlined />}
             valueStyle={{ color: '#ff4d4f' }}
-            suffix={
-              <Progress 
-                percent={activePercentage} 
-                size="small" 
-                strokeColor="#ff4d4f"
-                showInfo={false}
-                style={{ marginLeft: 8, width: 60 }}
-              />
-            }
           />
+          <Progress percent={activePercentage} size="small" strokeColor="#ff4d4f" showInfo={false} />
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Statistic
             title="已确认"
             value={stats.acknowledged}
@@ -55,29 +47,21 @@ export const AlertStatsDashboard: React.FC<AlertStatsDashboardProps> = ({ stats,
             valueStyle={{ color: '#fa8c16' }}
           />
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Statistic
             title="已解决"
             value={stats.resolved}
             prefix={<CloseCircleOutlined />}
             valueStyle={{ color: '#52c41a' }}
-            suffix={
-              <Progress 
-                percent={resolvedPercentage} 
-                size="small" 
-                strokeColor="#52c41a"
-                showInfo={false}
-                style={{ marginLeft: 8, width: 60 }}
-              />
-            }
           />
+          <Progress percent={resolvedPercentage} size="small" strokeColor="#52c41a" showInfo={false} />
         </Col>
       </Row>
 
-      <Row gutter={16} style={{ marginTop: 16 }}>
+      <Row gutter={[12, 12]} style={{ marginTop: 16 }}>
         {/* 按级别统计 */}
-        <Col span={12}>
-          <Card size="small" title="按级别统计" style={{ height: 200 }}>
+        <Col xs={24} sm={12}>
+          <Card size="small" title="按级别统计" className="alert-breakdown">
             <Space direction="vertical" style={{ width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Badge color="#ff4d4f" text="严重" />
@@ -100,8 +84,8 @@ export const AlertStatsDashboard: React.FC<AlertStatsDashboardProps> = ({ stats,
         </Col>
 
         {/* 按来源统计 */}
-        <Col span={12}>
-          <Card size="small" title="按来源统计" style={{ height: 200 }}>
+        <Col xs={24} sm={12}>
+          <Card size="small" title="按来源统计" className="alert-breakdown">
             <Space direction="vertical" style={{ width: '100%' }}>
               {Object.entries(bySource).map(([source, count]) => (
                 <div key={source} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

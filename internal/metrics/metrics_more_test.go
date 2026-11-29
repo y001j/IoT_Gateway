@@ -140,3 +140,33 @@ func TestAutoUpdateCallbackAndGlobal(t *testing.T) {
 	}
 	ShutdownLightweightMetrics()
 }
+
+// 错误数、队列长度和每秒错误数来自插件实例的汇总
+func TestUpdateRuntimeStats(t *testing.T) {
+	m := NewLightweightMetrics()
+	defer m.StopAutoUpdate()
+	start := time.Now()
+	m.UpdateRuntimeStats(3, 10, 2, start)
+	m.DataMetrics.TotalDataPoints = 1000
+	m.DataMetrics.TotalBytesProcessed = 40000
+	m.UpdateRuntimeStats(3, 30, 5, start.Add(10*time.Second))
+	if m.ConnectionMetrics.ActiveConnections != 3 || m.ErrorMetrics.TotalErrors != 30 || m.ErrorMetrics.ErrorsPerSecond != 2 ||
+		m.ErrorMetrics.ErrorRate != 0.03 || m.DataMetrics.DataQueueLength != 5 {
+		t.Fatalf("运行统计错误: %+v %+v", m.ErrorMetrics, m.DataMetrics)
+	}
+	if m.DataMetrics.DataPointsPerSecond != 100 || m.DataMetrics.BytesPerSecond != 4000 {
+		t.Fatalf("数据速率错误: %+v", m.DataMetrics)
+	}
+	// 实例重启后错误数变小，不能算出负速率
+	m.UpdateRuntimeStats(3, 0, 0, start.Add(20*time.Second))
+	if m.ErrorMetrics.ErrorsPerSecond != 0 {
+		t.Fatalf("每秒错误数 = %v", m.ErrorMetrics.ErrorsPerSecond)
+	}
+	if m.DataMetrics.DataPointsPerSecond != 0 || m.DataMetrics.BytesPerSecond != 0 {
+		t.Fatalf("计数没有增长时速率应回到 0: %+v", m.DataMetrics)
+	}
+	m.SetRuleEngineStatus("running")
+	if m.RuleMetrics.RuleEngineStatus != "running" {
+		t.Fatal("规则引擎状态未更新")
+	}
+}

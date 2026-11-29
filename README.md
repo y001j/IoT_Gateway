@@ -25,7 +25,7 @@
 
 ### 数据采集（南向适配器）
 - **Modbus TCP/RTU**：一条总线多从站、按位读取、字符串、不同采集周期、单台设备故障隔离、写入（反向控制）
-- **MQTT 订阅**、**HTTP 轮询**、**模拟数据**（数值和 GPS、向量、颜色、数组等复合数据）
+- **MQTT 订阅**、**HTTP 轮询**，支持数值、GPS、向量、颜色、数组等数据类型
 - **内嵌 MQTT**：设备可以直接向网关上报（`gateway.mqtt.enabled`）
 - **外部插件**：通过 ISP 协议以独立进程接入其他协议
 
@@ -41,7 +41,7 @@
 - **断网续传**：数据先写入本地 JetStream，目标恢复后按原顺序补发
 
 ### 管理界面
-- 仪表盘、连接监控、插件管理（启停、在线修改配置）、规则管理（表单编辑）、告警管理、历史数据查询与导出、设备控制
+- 仪表盘、连接监控、插件管理（启停、在线修改配置）、规则管理（表单编辑）、告警管理、历史数据查询与导出、设备管理与控制记录
 - 告警持久化（SQLite），按级别自动通知到邮件、短信、钉钉、Slack、Webhook，记录每次投递结果
 - 用户认证（JWT）、角色（viewer / operator / admin）、登录失败锁定
 
@@ -53,7 +53,7 @@
 git clone https://github.com/y001j/IoT_Gateway.git
 cd IoT_Gateway
 
-# 启动网关（自带的 config.yaml 启用了模拟器，启动后就有数据）
+# 启动网关
 go run ./cmd/gateway -config config.yaml
 
 # 另开一个终端，启动管理界面（开发模式，/api 代理到 8081）
@@ -69,7 +69,7 @@ cd web/frontend && npm install && npm run dev
 | 4222 | 内嵌 NATS（被占用时改用 14222） |
 | 1883 | 内嵌 MQTT（`gateway.mqtt.enabled`，默认关闭） |
 
-详细步骤见 [快速入门](docs/quick_start.md)。
+采集数据需要启用实际设备的适配器，也可使用 [独立南向模拟器](docs/quick_start.md#用多协议模拟器接入南向数据)。详细步骤见 [快速入门](docs/quick_start.md)。
 
 ## 配置
 
@@ -136,20 +136,63 @@ web_ui:
 
 ## 架构
 
-```
- 设备 ──► 南向适配器 ──► 插件管理器管道 ──┬──► 北向连接器（每个连接器独立队列）──► InfluxDB / Redis / MQTT ...
- (Modbus/MQTT/HTTP)                       │
-                                          ├──► 本地暂存 IOT_RAW（断网续传、历史查询）
-                                          │
-                                          └──► NATS iot.data.<设备>.<键>
-                                                       │
-                                                       ▼
-                                                  规则引擎 ──► 告警 / 转换 / 聚合 / 转发 ──► NATS ──► 连接器订阅、Web
-                                                       └──► 写入设备（经插件管理器）
- Web 服务（8081）：REST API、WebSocket 推送、告警管理、设备控制
+### 采集、规则与输出
+
+```mermaid
+flowchart TB
+    Edge["现场设备 / 数据源<br/>Modbus、MQTT、HTTP"] --> Adapter["南向适配器<br/>内置适配器或 ISP sidecar"]
+    Adapter -->|model.Point| Pipeline["插件管理器<br/>采集管道组批"]
+    Pipeline -->|原始批次直投| Direct["直通分发队列<br/>每个连接器独立"]
+    Pipeline --> Bus["NATS 消息总线<br/>原始数据 iot.data.*.*"]
+    Bus -->|rule_engine.enabled| Engine["规则引擎<br/>筛选、转换、聚合、转发、告警"]
+    Bus -->|storage.enabled| Raw[("JetStream 原始流<br/>IOT_RAW")]
+    Raw -->|storage.rollup.enabled| Rollup[("JetStream 汇总流<br/>IOT_ROLLUP")]
+    Raw -->|buffer.enabled| Runner["持久消费者 SinkRunner<br/>断网续传"]
+
+    Engine -->|发布| Events["同一 NATS 总线<br/>规则输出 / 告警主题"]
+    Events -->|subscriptions| Sub["主题订阅分发队列"]
+    Direct --> Sink["北向连接器"]
+    Runner --> Sink
+    Sub --> Sink
+    Sink --> Dest["输出目标<br/>InfluxDB、Redis、MQTT、JetStream 等"]
+
+    classDef pipeline fill:#e8f1ff,stroke:#3b6ca5,color:#142946
+    classDef storage fill:#e9f6ef,stroke:#3a795a,color:#163a2b
+    classDef output fill:#fff3e2,stroke:#946123,color:#452d13
+    classDef edge fill:#eef2f6,stroke:#657991,color:#233449
+    class Pipeline,Bus,Engine,Events pipeline
+    class Raw,Rollup,Runner storage
+    class Direct,Sub,Sink,Dest output
+    class Edge,Adapter edge
 ```
 
-![dataarch.png](dataarch.png)
+### 管理界面、告警与设备控制
+
+```mermaid
+flowchart TB
+    Browser["浏览器<br/>React 管理界面"] <-->|REST API / WebSocket| Web["网关内嵌 Web 服务<br/>Gin API、实时推送、告警管理"]
+    Bus["NATS 消息总线"] -->|实时数据 / 告警事件| Web
+    History[("JetStream<br/>IOT_RAW / IOT_ROLLUP")] -->|历史数据| Web
+    Web --> DB[("SQLite<br/>用户、会话、告警与通知配置")]
+    Web --> Notify["通知渠道<br/>邮件、短信、Webhook"]
+
+    Engine["规则引擎"] -.->|write| Writer["插件管理器<br/>设备写入路由"]
+    Web -.->|设备控制| Writer
+    Writer -.-> Device["支持写入的南向适配器<br/>写入现场设备"]
+
+    classDef pipeline fill:#e8f1ff,stroke:#3b6ca5,color:#142946
+    classDef storage fill:#e9f6ef,stroke:#3a795a,color:#163a2b
+    classDef management fill:#f2edff,stroke:#7753a2,color:#35214f
+    classDef edge fill:#eef2f6,stroke:#657991,color:#233449
+    class Bus,Engine pipeline
+    class DB,History storage
+    class Browser,Web,Notify,Writer management
+    class Device edge
+```
+
+- **原始数据输出**：默认直接进入各连接器的独立队列。有可用的本地暂存且连接器启用 `buffer.enabled` 时，该连接器改由 `SinkRunner` 从 `IOT_RAW` 读取原始批次并补发。主题订阅的规则结果和告警走独立队列。
+- **消息总线与暂存**：NATS 可内嵌或外接。同一总线同时承载采集数据、规则输出和告警。内嵌 MQTT 按配置启用；默认聚合实现可把窗口状态保存到 JetStream KV `IOT_AGG_STATE`。
+- **Web 与设备控制**：静态前端独立托管，网关提供 REST API 和 WebSocket。告警服务合并重复告警，将告警变更经 `iot.frontend.alerts` 推送给浏览器。Web 控制、规则 `write` 动作和可选的 NATS 请求主题 `iot.cmd.write.<设备>.<键>` 共用设备写入路由。图中的虚线表示写入路径。
 
 | 模块 | 目录 | 文档 |
 |---|---|---|
@@ -162,7 +205,7 @@ web_ui:
 | Web 服务 | `internal/web` | |
 | 消息总线 | — | [NATS 消息总线](docs/nats_architecture.md) |
 
-**连接器接收哪些数据**：默认只接收原始采集数据。要把规则结果或告警写入某个连接器，在连接器上配置 `subscriptions`（例如 `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`），并可用 `filter` 按设备和数据键筛选，见 [NATS 消息总线](docs/nats_architecture.md#3-连接器订阅)。
+要把规则结果或告警写入某个连接器，在连接器上配置 `subscriptions`（例如 `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`），并可用 `filter` 按设备和数据键筛选，见 [NATS 消息总线](docs/nats_architecture.md#3-连接器订阅)。
 
 ## 部署
 
@@ -254,7 +297,7 @@ cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 - **新增南向适配器**：在 `internal/southbound/<名称>` 中实现 `southbound.Adapter`（`Init(json.RawMessage)`、`Start(ctx, chan<- model.Point)`、`Stop()`），在 `init()` 中调用 `southbound.Register("<类型>", 工厂函数)`，并在 `cmd/gateway/main.go` 中添加空白导入。需要支持写入时再实现 `southbound.Writer`。
 - **新增北向连接器**：同样在 `internal/northbound/<名称>` 中实现 `northbound.Sink` 并注册；支持断网续传时实现 `northbound.BatchWriter`。
 - **新增规则动作**：实现 `rules.ActionHandler`，在规则引擎启动前调用 `svc.RegisterActionHandler("<类型>", handler)`，可选用 `rules.RegisterActionValidator` 注册配置校验。
-- 压测：`go run ./cmd/tools/benchmark -duration 20s -rules 10`；Modbus 模拟器：`go run ./cmd/tools/modbus-sim`。
+- 压测：`go run ./cmd/tools/benchmark -duration 20s -rules 10`；[多协议南向模拟器](docs/quick_start.md#用多协议模拟器接入南向数据)：`go run ./cmd/tools/southbound-sim`。
 
 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

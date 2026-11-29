@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const buildDir = path.join(root, '.test-build');
-const TEST_SOURCES = ['src/utils/format.ts', 'src/utils/history.ts', 'src/utils/errors.ts', 'src/utils/ruleData.ts', 'src/utils/alertStats.ts', 'src/utils/control.ts', 'src/utils/channels.ts', 'src/utils/systemMetrics.ts', 'src/utils/dataFlow.ts'];
+const TEST_SOURCES = ['src/utils/format.ts', 'src/utils/history.ts', 'src/utils/errors.ts', 'src/utils/ruleData.ts', 'src/utils/alertStats.ts', 'src/utils/control.ts', 'src/utils/channels.ts', 'src/utils/systemMetrics.ts', 'src/utils/dataFlow.ts', 'src/utils/health.ts'];
 
 async function transpiler() {
   const require = createRequire(path.join(root, 'package.json'));

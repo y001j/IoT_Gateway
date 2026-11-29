@@ -20,6 +20,8 @@ import (
 // PluginService 插件服务接口
 type PluginService interface {
 	GetPlugins(req *models.PluginListRequest) ([]models.Plugin, int, error)
+	BuiltinPluginTypes() map[string][]string
+	CreatePluginInstance(req models.PluginInstanceCreateRequest) (*models.Plugin, error)
 	GetPlugin(name string) (*models.Plugin, error)
 	StartPlugin(name string) error
 	StopPlugin(name string) error
@@ -48,9 +50,34 @@ func NewPluginService(manager plugin.PluginManager) (PluginService, error) {
 	return service, nil
 }
 
+// BuiltinPluginTypes 列出可以新建实例的内置插件类型。
+func (s *pluginService) BuiltinPluginTypes() map[string][]string {
+	adapters := make([]string, 0, len(southbound.Registry))
+	for typ := range southbound.Registry {
+		adapters = append(adapters, typ)
+	}
+	sinks := make([]string, 0, len(northbound.Registry))
+	for typ := range northbound.Registry {
+		if typ != northbound.LegacyNATSSubscriberType {
+			sinks = append(sinks, typ)
+		}
+	}
+	sort.Strings(adapters)
+	sort.Strings(sinks)
+	return map[string][]string{string(plugin.TypeAdapter): adapters, string(plugin.TypeSink): sinks}
+}
+
+func (s *pluginService) CreatePluginInstance(req models.PluginInstanceCreateRequest) (*models.Plugin, error) {
+	err := s.manager.CreateInstanceConfig(plugin.PluginType(req.Kind), req.Name, req.Type, req.Settings)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetPlugin(req.Name)
+}
+
 // GetPlugins 获取插件列表
 func (s *pluginService) GetPlugins(req *models.PluginListRequest) ([]models.Plugin, int, error) {
-	// 按实例列出（名称与启停接口一致）。以前列出的是插件类型（mock、websocket、redis…），
+	// 按实例列出（名称与启停接口一致）。以前列出的是插件类型（modbus、websocket、redis…），
 	// 而启停接口按实例名工作，页面上的启停操作全部失败
 	instances := s.manager.InstanceStatuses()
 	allPlugins := make([]models.Plugin, 0, len(instances))

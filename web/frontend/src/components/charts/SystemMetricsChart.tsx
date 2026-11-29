@@ -5,6 +5,7 @@ import ReactECharts from 'echarts-for-react';
 import { lightweightMetricsService, type LightweightMetrics } from '../../services/lightweightMetricsService';
 
 import { asHttpError } from '../../utils/errors';
+import { resourceUsage } from '../../utils/systemMetrics';
 const { Option } = Select;
 const { Text } = Typography;
 
@@ -52,9 +53,7 @@ const SystemMetricsChart: React.FC<SystemMetricsChartProps> = ({
       setCurrentMetrics(metrics);
       
       const now = Date.now();
-      const memoryUsagePercent = metrics.system.heap_size_bytes > 0 
-        ? (metrics.system.memory_usage_bytes / metrics.system.heap_size_bytes) * 100 
-        : 0;
+      const memoryUsagePercent = resourceUsage(metrics.system)?.memory ?? 0;
       
       setChartData(prev => {
         const maxDataPoints = 50; // 保留最近50个数据点
@@ -114,7 +113,7 @@ const SystemMetricsChart: React.FC<SystemMetricsChartProps> = ({
           };
         case 'memory':
           return {
-            title: '内存使用率 (%)',
+            title: '内存使用率（整机，%）',
             color: '#52c41a',
             yMax: 100,
             formatter: (value: number) => `${value.toFixed(1)}%`,
@@ -245,7 +244,7 @@ const SystemMetricsChart: React.FC<SystemMetricsChartProps> = ({
 
   const metricOptions = [
     { value: 'cpu', label: 'CPU使用率' },
-    { value: 'memory', label: '内存使用率' },
+    { value: 'memory', label: '整机内存' },
     { value: 'goroutines', label: 'Goroutines' },
     { value: 'dataPoints', label: '数据点/秒' },
     { value: 'errors', label: '错误/秒' },
@@ -258,9 +257,7 @@ const SystemMetricsChart: React.FC<SystemMetricsChartProps> = ({
       case 'cpu':
         return `${currentMetrics.system.cpu_usage_percent.toFixed(1)}%`;
       case 'memory':
-        return currentMetrics.system.heap_size_bytes > 0
-          ? `${((currentMetrics.system.memory_usage_bytes / currentMetrics.system.heap_size_bytes) * 100).toFixed(1)}%`
-          : 'N/A';
+        return `${(resourceUsage(currentMetrics.system)?.memory ?? 0).toFixed(1)}%`;
       case 'goroutines':
         return `${currentMetrics.system.goroutine_count}`;
       case 'dataPoints':

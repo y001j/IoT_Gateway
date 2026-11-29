@@ -3,7 +3,7 @@
 `rule_engine.rules_dir`（默认 `./rules`，包括子目录）下的 JSON 文件都会被规则引擎加载，修改后自动热加载。这里的文件同时是**示例**和**测试数据**：
 
 - `go test ./internal/rules/...` 会用规则引擎的校验检查这里的所有规则（`TestRepoRuleFilesAreValid`、`TestRepoRulesPassActionValidation`），校验失败的规则在加载时会被跳过。
-- 默认启用的规则会处理 `config.yaml` 中模拟器（mock、composite_mock）产生的数据。
+- 启用规则后，将条件中的设备 ID 和点位键改为实际数据源对应的值。协议联调可使用 [独立南向模拟器](../docs/quick_start.md#用多协议模拟器接入南向数据)。
 - `enabled: false` 的规则需要对应的设备或配置才有意义，按需打开。
 
 规则的写法见 [docs/rule_engine.md](../docs/rule_engine.md)，更多场景示例见 [docs/rule_examples.md](../docs/rule_examples.md)。

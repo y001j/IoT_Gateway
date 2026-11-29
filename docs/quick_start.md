@@ -17,7 +17,7 @@ go run ./cmd/gateway -config config.yaml
 # 或者先编译：go build -o bin/gateway ./cmd/gateway && ./bin/gateway -config config.yaml
 ```
 
-仓库自带的 `config.yaml` 启用了几个模拟器（mock、composite_mock），启动后马上就有数据。端口：
+网关启动后即可访问管理界面。采集数据需配置实际设备，或接入独立的 [多协议模拟器](#用多协议模拟器接入南向数据)。端口：
 
 | 端口 | 用途 |
 |---|---|
@@ -97,12 +97,35 @@ nats pub iot.data.sensor_1.temperature '{"device_id":"sensor_1","key":"temperatu
 
 | 类型 | 用途 | 说明 |
 |---|---|---|
-| `modbus` | Modbus TCP/RTU | [Modbus 适配器](modbus_adapter.md)；没有设备时可以用 `go run ./cmd/tools/modbus-sim` 模拟，`config.yaml` 里已有对应的 `modbus_demo` 实例（默认禁用） |
+| `modbus` | Modbus TCP/RTU | [Modbus 适配器](modbus_adapter.md)；没有设备时可以使用下方的多协议模拟器，默认配置已有 `modbus_demo` 实例 |
 | `mqtt_sub` | 订阅外部 MQTT broker | |
 | `http` | 轮询 HTTP 接口 | |
-| `mock`、`composite_mock` | 模拟数据 | |
 
 设备也可以直接通过内嵌 MQTT 上报（`gateway.mqtt.enabled`），见 [NATS 消息总线](nats_architecture.md#4-内嵌-mqtt)。
+
+### 用多协议模拟器接入南向数据
+
+用管理员账号打开「设备管理 → 设备模拟器」，选择 Modbus TCP、MQTT 或 HTTP 后点击「启动模拟器」。勾选「同时启动采集」可启用对应的示例适配器。也可以先启动模拟器，再点击该行的「启动采集」。设备列表会标记使用本机模拟端点的示例设备，采集后可在详情中查看最新值。
+
+页面启动的模拟器只监听网关本机，互相独立。停止时会同时停止由该模拟器启动、且未独立重启过的采集实例。已由其他方式启动的进程和采集实例仍由原来的入口管理。地址被占用时，页面会提示端口冲突。
+
+| 协议 | 默认地址 | 模拟内容 | 网关适配器 |
+|---|---|---|---|
+| MQTT | `tcp://127.0.0.1:1884` | 温度、湿度和运行状态，主题前缀 `sim/mqtt_sensor_01/`，每秒发布一次 | `mqtt_sub` |
+| HTTP | `http://127.0.0.1:18090/telemetry` | `GET` 返回温度、湿度、运行状态和时间戳 JSON | `http` |
+| Modbus TCP | `127.0.0.1:1503` | 从站 1 冷水机组，从站 2 电表。可写温度设定值和水泵线圈 | `modbus` |
+
+仓库默认配置已预置 `sim_mqtt`、`sim_http` 和 `modbus_demo`，三个采集实例均默认停用。自定义配置可从 [南向模拟器配置](../configs/examples/southbound-sim.yaml) 按名称合并实例，保留 `enabled: false` 以便从页面启动。需要换端口时，在网关配置中设置 `gateway.simulator_ports.mqtt`、`gateway.simulator_ports.http` 或 `gateway.simulator_ports.modbus`，同步更新对应采集实例的连接地址，然后重启网关。未设置端口时使用表中的默认值。
+
+也可保留命令行联调方式，独立启动三种协议：
+
+```bash
+go run ./cmd/tools/southbound-sim
+```
+
+使用命令行模拟器时，在「插件管理」中启动所需的采集实例。命令行参数 `-mqtt-addr`、`-http-addr`、`-modbus-addr` 设置监听地址，传空字符串可关闭对应协议。修改端口后同步更新采集实例的连接地址。`-interval` 设置 MQTT 发布周期，HTTP 和 Modbus 的采样周期由网关配置。旧的独立 Modbus 模拟器默认使用 `1502`。
+
+采集后可在「连接监控 → 适配器监控」查看对应实例，或订阅 `iot.data.mqtt_sensor_01.temperature`、`iot.data.http_sensor_01.temperature`、`iot.data.chiller_1.supply_temp` 和 `iot.data.meter_1.voltage` 检查数据。
 
 ## 7. 输出数据
 

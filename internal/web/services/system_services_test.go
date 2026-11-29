@@ -103,8 +103,15 @@ func TestSystemServiceMasksSecretAndRestart(t *testing.T) {
 	if _, err := sys.GetMetrics(); err != nil {
 		t.Fatalf("GetMetrics 失败: %v", err)
 	}
-	if h, err := sys.GetHealth(); err != nil || h == nil {
-		t.Fatalf("GetHealth 失败: %v", err)
+	// 没有健康来源时如实返回未知（以前固定返回三项"健康"）
+	if h, err := sys.GetHealth(); err != nil || h.Status != "unknown" || len(h.Checks) != 0 {
+		t.Fatalf("GetHealth = %+v %v", h, err)
+	}
+	sys.(*systemService).SetHealthProvider(func() (string, []models.Check) {
+		return "degraded", []models.Check{{Name: "plugins", Status: "degraded"}}
+	})
+	if h, _ := sys.GetHealth(); h.Status != "degraded" || len(h.Checks) != 1 {
+		t.Fatalf("应返回注入的组件状态: %+v", h)
 	}
 	if err := NewSystemService(nil, nil).UpdateConfig(got); err == nil {
 		t.Fatalf("没有配置服务时更新应报错，而不是假装成功")

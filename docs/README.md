@@ -19,6 +19,7 @@
 - [Modbus 适配器](modbus_adapter.md)：TCP/RTU、多从站、按位、字符串、采集周期、故障隔离、写入、本地模拟器
 - [插件管理器](plugin_manager.md)：实例、内置适配器和连接器、数据管道、在线修改配置
 - [NATS 消息总线](nats_architecture.md)：主题、连接器订阅、内嵌 MQTT
+- [工业网关部署与验收](industrial_deployment.md)：生产安装、签名升级、备份、下行命令与现场测试
 - [本地暂存](design_local_storage.md)：断网续传、近期数据查询、汇总层
 - [ISP 协议](isp_architecture.md)：外部插件（sidecar 进程）
 

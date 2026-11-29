@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout/PageHeader';
 import { percentFormat } from '../utils/systemMetrics';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -152,14 +153,15 @@ const HistoryPage: React.FC = () => {
 
   if (status && !status.enabled) {
     return (
-      <Card title="历史数据">
+      <div>
+        <PageHeader title="历史数据" />
         <Alert
           type="info"
           showIcon
           message="本地暂存未开启"
           description="在 config.yaml 中设置 storage.enabled: true 后重启网关，即可在本地保存近期采集数据并在此查询。"
         />
-      </Card>
+      </div>
     );
   }
 
@@ -203,6 +205,7 @@ const HistoryPage: React.FC = () => {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <PageHeader title="历史数据" description="查询本地采集记录和连接器积压" />
       <Card
         title="本地存储"
         extra={<Button icon={<ReloadOutlined />} onClick={loadStatus}>刷新</Button>}
@@ -251,7 +254,7 @@ const HistoryPage: React.FC = () => {
         )}
       </Card>
 
-      <Card title="历史数据">
+      <Card title="采集记录">
         <Space wrap style={{ marginBottom: 16 }}>
           <Select
             showSearch
@@ -309,6 +312,7 @@ const HistoryPage: React.FC = () => {
           <Table
             size="small"
             rowKey={(r) => r.t}
+            scroll={{ x: 550 }}
             dataSource={result.points}
             pagination={{ pageSize: 20 }}
             columns={[
@@ -326,6 +330,7 @@ const HistoryPage: React.FC = () => {
             size="small"
             rowKey="key"
             pagination={false}
+            scroll={{ x: 600 }}
             dataSource={latest}
             onRow={(r) => ({ onClick: () => setKey(r.key), style: { cursor: 'pointer' } })}
             columns={[

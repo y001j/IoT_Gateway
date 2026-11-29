@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/testutil"
 )
 
@@ -244,4 +245,26 @@ func TestRuleEngineWriteActionEndToEnd(t *testing.T) {
 	if len(w) != 3 || w[0] != want[0] || w[1] != want[1] || w[2] != want[2] {
 		t.Fatalf("写入序列 = %v，期望 %v", w, want)
 	}
+}
+
+func TestWriteActionOnChangeSuppressesUncertainRepeat(t *testing.T) {
+	writer := &fakePointWriter{err: southbound.ErrWriteUncertain}
+	h := NewWriteActionHandler(writer)
+	defer h.Close()
+	rule := &Rule{ID: "r1", Name: "r1"}
+	point := model.NewPoint("temp", "sensor", 1, model.TypeInt)
+	cfg := map[string]interface{}{"device_id": "plc", "key": "out", "value_from_point": true}
+	if _, err := h.Execute(context.Background(), point, rule, cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitWrites(t, writer, 1)
+	result, err := h.Execute(context.Background(), point, rule, cfg)
+	if err != nil || reason(result) != "unchanged" {
+		t.Fatalf("possible delivery must suppress a repeated value: %+v, %v", result, err)
+	}
+	point.Value = 2
+	if _, err := h.Execute(context.Background(), point, rule, cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitWrites(t, writer, 2)
 }

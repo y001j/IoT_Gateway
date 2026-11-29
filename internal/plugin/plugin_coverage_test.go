@@ -17,8 +17,8 @@ func TestLoaderBuiltinGoAndErrorPaths(t *testing.T) {
 	dir := t.TempDir()
 	l := NewLoader(dir)
 
-	// 内置插件按注册表创建（以前适配器只支持写死的 mock）
-	if err := l.LoadPlugin(Meta{Name: "m1", Type: "adapter", Entry: "builtin://mock"}); err != nil {
+	// 内置插件按注册表创建。
+	if err := l.LoadPlugin(Meta{Name: "m1", Type: "adapter", Entry: "builtin://test_source"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.LoadPlugin(Meta{Name: "c1", Type: "sink", Entry: "builtin://console"}); err != nil {
@@ -27,7 +27,7 @@ func TestLoaderBuiltinGoAndErrorPaths(t *testing.T) {
 	if _, ok := l.GetAdapter("m1"); !ok {
 		t.Fatal("应能按配置名获取适配器")
 	}
-	if _, ok := l.GetAdapter("mock"); !ok {
+	if _, ok := l.GetAdapter("test_source"); !ok {
 		t.Fatal("应能按内置名获取适配器")
 	}
 	if _, ok := l.GetSink("c1"); !ok {
@@ -55,7 +55,7 @@ func TestLoaderBuiltinGoAndErrorPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, meta := range map[string]Meta{
-		"未知类型":     {Name: "a", Type: "weird", Entry: "builtin://mock"},
+		"未知类型":     {Name: "a", Type: "weird", Entry: "builtin://test_source"},
 		"内置路径无名称":  {Name: "a", Type: "adapter", Entry: "builtin://"},
 		"未知内置适配器":  {Name: "a", Type: "adapter", Entry: "builtin://nope"},
 		"未知内置连接器":  {Name: "a", Type: "sink", Entry: "builtin://nope"},
@@ -73,25 +73,25 @@ func TestLoaderBuiltinGoAndErrorPaths(t *testing.T) {
 // 外部插件（plugin.json）以 builtin:// 包装的形式启动、停止
 func TestManagerStartsExternalPlugin(t *testing.T) {
 	dir := t.TempDir()
-	meta := map[string]interface{}{"name": "ext-mock", "version": "1.0.0", "type": "adapter", "mode": "isp-sidecar", "entry": "builtin://mock"}
+	meta := map[string]interface{}{"name": "ext-test_source", "version": "1.0.0", "type": "adapter", "mode": "isp-sidecar", "entry": "builtin://test_source"}
 	data, _ := json.Marshal(meta)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	v := viper.New()
-	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "ext-mock", "type": "mock",
-		"config": map[string]interface{}{"name": "ext-mock", "type": "mock", "interval": "20ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "x", "key": "k", "min_value": 1.0, "max_value": 2.0}}}}})
+	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "ext-test_source", "type": "test_source",
+		"config": map[string]interface{}{"name": "ext-test_source", "type": "test_source", "interval": "20ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "x", "key": "k", "value": 1.5}}}}})
 	m := NewManager(dir, nil, v)
 	m.ctx = context.Background()
 	m.dataChan = make(chan model.Point, 100)
 	if err := m.loader.Scan(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m.loader.Get("ext-mock"); !ok {
+	if _, ok := m.loader.Get("ext-test_source"); !ok {
 		t.Fatal("应扫描到 plugin.json")
 	}
-	if err := m.StartPlugin("ext-mock"); err != nil {
+	if err := m.StartPlugin("ext-test_source"); err != nil {
 		t.Fatalf("启动外部插件失败: %v", err)
 	}
 	select {
@@ -99,13 +99,13 @@ func TestManagerStartsExternalPlugin(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("外部插件应产生数据")
 	}
-	if meta, ok := m.GetPlugin("ext-mock"); !ok || meta.Status != "running" {
+	if meta, ok := m.GetPlugin("ext-test_source"); !ok || meta.Status != "running" {
 		t.Fatalf("GetPlugin = %+v %v", meta, ok)
 	}
-	if err := m.StopPlugin("ext-mock"); err != nil {
+	if err := m.StopPlugin("ext-test_source"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m.loader.GetAdapter("ext-mock"); ok {
+	if _, ok := m.loader.GetAdapter("ext-test_source"); ok {
 		t.Fatal("停止后应卸载")
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/viper"
 	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/northbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 const instanceCfgYAML = `# 网关配置
@@ -22,14 +21,13 @@ southbound:
   adapters:
     # 温度模拟器
     - name: temp
-      type: mock
+      type: test_source
       config:
         interval: 50ms
         data_points:
           - device_id: d1
             key: t
-            min_value: 1
-            max_value: 2
+            value: 1.5
 northbound:
   sinks:
     - name: rec
@@ -98,8 +96,8 @@ func newConfigFileManager(t *testing.T) (*Manager, string) {
 func TestUpdateInstanceConfig(t *testing.T) {
 	m, path := newConfigFileManager(t)
 
-	newCfg := map[string]interface{}{"name": "temp", "type": "mock", "config": map[string]interface{}{
-		"interval": "1s", "data_points": []interface{}{map[string]interface{}{"device_id": "d9", "key": "t", "min_value": 1, "max_value": 2}}}}
+	newCfg := map[string]interface{}{"name": "temp", "type": "test_source", "config": map[string]interface{}{
+		"interval": "1s", "data_points": []interface{}{map[string]interface{}{"device_id": "d9", "key": "t", "value": 1.5}}}}
 	restarted, err := m.UpdateInstanceConfig("temp", newCfg)
 	if err != nil || !restarted {
 		t.Fatalf("保存失败: %v %v", restarted, err)
@@ -208,7 +206,7 @@ func TestWriteInstanceToFileErrors(t *testing.T) {
 	}
 	// 没有配置文件的管理器无法保存
 	v := viper.New()
-	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m", "type": "mock",
+	v.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m", "type": "test_source",
 		"config": map[string]interface{}{"interval": "1s", "data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k"}}}}})
 	m := NewManager(dir, nil, v)
 	if _, err := m.UpdateInstanceConfig("m", map[string]interface{}{}); err == nil {

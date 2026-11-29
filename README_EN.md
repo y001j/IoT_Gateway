@@ -26,7 +26,7 @@ The detailed documentation under `docs/` is written in Chinese.
 
 ### Data collection (southbound adapters)
 - **Modbus TCP/RTU**: multiple slaves on one bus, bit fields, strings, per-register poll intervals, per-slave fault isolation, writes (control)
-- **MQTT subscription**, **HTTP polling**, **simulators** (numeric values and composite data such as GPS, vectors, colors, arrays)
+- **MQTT subscription** and **HTTP polling**, with scalar and composite data such as GPS, vectors, colors, and arrays
 - **Embedded MQTT**: devices can publish directly to the gateway (`gateway.mqtt.enabled`)
 - **External plugins**: other protocols as separate processes via the ISP protocol
 
@@ -54,7 +54,7 @@ Requires Go 1.24+ and Node.js 18+. No separate NATS installation is needed.
 git clone https://github.com/y001j/IoT_Gateway.git
 cd IoT_Gateway
 
-# Start the gateway (the bundled config.yaml enables simulators, so data flows immediately)
+# Start the gateway
 go run ./cmd/gateway -config config.yaml
 
 # In another terminal, start the web console (dev mode, proxies /api to 8081)
@@ -135,22 +135,65 @@ A rule (JSON files in `rules/`, loaded automatically when saved):
 
 ## Architecture
 
-```
- Devices ──► Southbound adapters ──► Plugin manager pipeline ──┬──► Northbound sinks (one queue each) ──► InfluxDB / Redis / MQTT ...
- (Modbus/MQTT/HTTP)                                            │
-                                                               ├──► Local storage IOT_RAW (store and forward, history)
-                                                               │
-                                                               └──► NATS iot.data.<device>.<key>
-                                                                            │
-                                                                            ▼
-                                                                       Rule engine ──► alert / transform / aggregate / forward ──► NATS ──► sinks, web
-                                                                            └──► write to device (via plugin manager)
- Web service (8081): REST API, WebSocket push, alerts, device control
+### Ingestion, rules and output
+
+```mermaid
+flowchart TB
+    Edge["Field devices and sources<br/>Modbus, MQTT, HTTP"] --> Adapter["Southbound adapters<br/>Built-in or ISP sidecar"]
+    Adapter -->|model.Point| Pipeline["Plugin manager<br/>Batched ingestion pipeline"]
+    Pipeline -->|Direct raw batches| Direct["Direct dispatch queue<br/>One per sink"]
+    Pipeline --> Bus["NATS message bus<br/>Raw data iot.data.*.*"]
+    Bus -->|rule_engine.enabled| Engine["Rule engine<br/>Filter, transform, aggregate, forward, alert"]
+    Bus -->|storage.enabled| Raw[("JetStream raw stream<br/>IOT_RAW")]
+    Raw -->|storage.rollup.enabled| Rollup[("JetStream rollup stream<br/>IOT_ROLLUP")]
+    Raw -->|buffer.enabled| Runner["Durable consumer SinkRunner<br/>Store and forward"]
+
+    Engine -->|Publish| Events["Same NATS bus<br/>Rule output and alert subjects"]
+    Events -->|subscriptions| Sub["Subscription dispatch queue"]
+    Direct --> Sink["Northbound sinks"]
+    Runner --> Sink
+    Sub --> Sink
+    Sink --> Dest["Output destinations<br/>InfluxDB, Redis, MQTT, JetStream and others"]
+
+    classDef pipeline fill:#e8f1ff,stroke:#3b6ca5,color:#142946
+    classDef storage fill:#e9f6ef,stroke:#3a795a,color:#163a2b
+    classDef output fill:#fff3e2,stroke:#946123,color:#452d13
+    classDef edge fill:#eef2f6,stroke:#657991,color:#233449
+    class Pipeline,Bus,Engine,Events pipeline
+    class Raw,Rollup,Runner storage
+    class Direct,Sub,Sink,Dest output
+    class Edge,Adapter edge
 ```
 
-![dataarch.png](dataarch.png)
+### Web console, alerts and device control
 
-By default a sink only receives raw collected data. To send rule results or alerts to a sink, configure `subscriptions` on it (for example `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`) and optionally a `filter` by device and key.
+```mermaid
+flowchart TB
+    Browser["Browser<br/>React management console"] <-->|REST API / WebSocket| Web["Embedded Gin web service<br/>API, live updates, alert management"]
+    Bus["NATS message bus"] -->|Live data and alert events| Web
+    History[("JetStream<br/>IOT_RAW / IOT_ROLLUP")] -->|History results| Web
+    Web --> DB[("SQLite<br/>Users, sessions, alerts and notifications")]
+    Web --> Notify["Notification channels<br/>Email, SMS, webhooks"]
+
+    Engine["Rule engine"] -.->|write| Writer["Plugin manager<br/>Device write routing"]
+    Web -.->|Device control| Writer
+    Writer -.-> Device["Writable southbound adapter<br/>Writes to field devices"]
+
+    classDef pipeline fill:#e8f1ff,stroke:#3b6ca5,color:#142946
+    classDef storage fill:#e9f6ef,stroke:#3a795a,color:#163a2b
+    classDef management fill:#f2edff,stroke:#7753a2,color:#35214f
+    classDef edge fill:#eef2f6,stroke:#657991,color:#233449
+    class Bus,Engine pipeline
+    class DB,History storage
+    class Browser,Web,Notify,Writer management
+    class Device edge
+```
+
+- **Raw output:** Raw batches take the direct dispatch path by default. When local storage is available and a sink enables `buffer.enabled`, its `SinkRunner` reads raw batches from `IOT_RAW` and resumes delivery after an outage. Subscribed rule outputs and alerts have a separate queue.
+- **Bus and storage:** An embedded or external NATS instance carries raw data, rule outputs, and alerts. The embedded MQTT listener is configurable. The default aggregation engine can persist window state in the JetStream KV bucket `IOT_AGG_STATE`.
+- **Web and control:** The static frontend is hosted separately and uses the gateway's REST API and WebSocket. The alert service deduplicates alerts and pushes changes to the browser via `iot.frontend.alerts`. Web controls, rule `write` actions, and the optional NATS request subject `iot.cmd.write.<device>.<key>` share device write routing. Dashed arrows show the write path.
+
+To send rule results or alerts to a sink, configure `subscriptions` on it (for example `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`) and optionally a `filter` by device and key.
 
 ## Deployment
 
@@ -240,7 +283,7 @@ cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 - **New southbound adapter**: implement `southbound.Adapter` (`Init(json.RawMessage)`, `Start(ctx, chan<- model.Point)`, `Stop()`) in `internal/southbound/<name>`, call `southbound.Register("<type>", factory)` in `init()`, and add a blank import in `cmd/gateway/main.go`. Implement `southbound.Writer` to support writes.
 - **New northbound sink**: implement `northbound.Sink` in `internal/northbound/<name>` and register it the same way; implement `northbound.BatchWriter` to support store and forward.
 - **New rule action**: implement `rules.ActionHandler` and call `svc.RegisterActionHandler("<type>", handler)` before the rule engine starts; optionally register a config validator with `rules.RegisterActionValidator`.
-- Benchmark: `go run ./cmd/tools/benchmark -duration 20s -rules 10`; Modbus simulator: `go run ./cmd/tools/modbus-sim`.
+- Benchmark: `go run ./cmd/tools/benchmark -duration 20s -rules 10`; multi-protocol southbound simulator: `go run ./cmd/tools/southbound-sim` using the [example adapter configuration](configs/examples/southbound-sim.yaml).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
 

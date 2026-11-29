@@ -1,6 +1,6 @@
 # 复合数据类型
 
-除了 `int`、`float`、`bool`、`string`、`binary`，数据点的值还可以是复合类型（定义在 `internal/model/point.go`）。规则引擎可以在条件、表达式、转换和聚合中访问它们的子字段。`config.yaml` 中的 `composite_mock_sensors` 适配器会产生所有这些类型的模拟数据，`rules/composite/` 下有对应的示例规则。
+除了 `int`、`float`、`bool`、`string`、`binary`，数据点的值还可以是复合类型（定义在 `internal/model/point.go`）。规则引擎可以在条件、表达式、转换和聚合中访问它们的子字段。`rules/composite/` 下有对应的示例规则。
 
 ## 1. 类型和结构
 
@@ -139,21 +139,6 @@ transform 动作支持以下复合数据转换（参数写法见 `rules/composit
 }
 ```
 
-## 6. 模拟数据
+## 6. 联调
 
-`composite_mock` 适配器按 `composite_data_types` 生成各类复合数据，完整配置见 `config.yaml` 中的 `composite_mock_sensors`：
-
-```yaml
-- name: "composite_mock_sensors"
-  type: "composite_mock"
-  config:
-    interval: "3s"
-    composite_data_types:
-      - device_id: "gps_tracker_01"
-        key: "location"
-        data_type: "location"
-        location_config:
-          start_latitude: 39.9042
-          start_longitude: 116.4074
-          simulate_movement: true
-```
+配置 HTTP 或 MQTT 适配器提取复合数据，或按 [规则调试](rule_engine.md#9-调试) 的方式向本机 NATS 发布符合点位结构的测试消息。点位的 `type`、`device_id`、`key` 应与示例规则的条件一致。

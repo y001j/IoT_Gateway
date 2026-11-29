@@ -1,318 +1,95 @@
-import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Card, Typography, Alert, Space, Divider } from 'antd';
-import { UserOutlined, LockOutlined, WifiOutlined, CheckCircleOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Badge, Button, Form, Input } from 'antd';
+import { LockOutlined, ReloadOutlined, UserOutlined } from '@ant-design/icons';
+import { Navigate } from 'react-router-dom';
 import { authService } from '../services/authService';
 import { useAuthStore } from '../store/authStore';
-
 import { asHttpError } from '../utils/errors';
-const { Title, Text } = Typography;
 
 interface LoginCredentials {
   username: string;
   password: string;
 }
 
-const Login: React.FC = () => {
-  const [form] = Form.useForm();
+export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
-  const navigate = useNavigate();
-  const { isAuthenticated, isInitialized, logout } = useAuthStore();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
-  // 检查后端服务状态
-  const checkBackendStatus = async () => {
+  const checkBackend = useCallback(async () => {
     setBackendStatus('checking');
     try {
-      // 使用一个简单的GET请求来检查后端是否在线
-      // 这会触发CORS preflight，如果服务离线会立即失败
-      const response = await fetch('/api/v1/plugins?page=1&page_size=1', {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      // 不管返回什么状态码，只要有响应就说明服务在线
-      setBackendStatus('online');
-      console.log('✅ 后端服务在线，状态码:', response.status);
-    } catch (error) {
+      const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      const health = await response.json() as { status?: string };
+      const isGatewayResponse = (response.ok || response.status === 503) &&
+        ['ok', 'healthy', 'degraded', 'unhealthy'].includes(health.status ?? '');
+      setBackendStatus(isGatewayResponse ? 'online' : 'offline');
+    } catch {
       setBackendStatus('offline');
-      console.log('❌ 后端服务离线:', error);
     }
-  };
-
-  // 组件挂载时检查后端状态
-  useEffect(() => {
-    checkBackendStatus();
-    // 每30秒检查一次后端状态
-    const interval = setInterval(checkBackendStatus, 30000);
-    return () => clearInterval(interval);
   }, []);
 
-  // 如果已经认证，跳转到首页
   useEffect(() => {
-    if (isInitialized && isAuthenticated) {
-      console.log('✅ 用户已认证，跳转到首页');
-      navigate('/', { replace: true });
-    }
-  }, [isAuthenticated, isInitialized, navigate]);
+    void checkBackend();
+  }, [checkBackend]);
 
   const onFinish = async (values: LoginCredentials) => {
-    console.log('🚀 开始登录流程，用户名:', values.username);
-    
     setLoading(true);
     setError(null);
-    setSuccess(null);
-
-    // 先检查后端状态
-    if (backendStatus === 'offline') {
-      setError('后端服务不可用，请确认服务已启动。');
-      setLoading(false);
-      return;
-    }
-
     try {
-      console.log('📤 发送登录请求...');
-      
-      // 清理旧的认证信息
-      logout();
-      
-      // 等待一下让状态清理完成
-      await new Promise(resolve => setTimeout(resolve, 100));
-      
-      // 发送登录请求
-      const result = await authService.login(values);
-      console.log('✅ 登录成功:', result);
-
-      // 验证登录结果
-      const currentState = useAuthStore.getState();
-      console.log('📋 当前认证状态:', {
-        hasAccessToken: !!currentState.accessToken,
-        hasRefreshToken: !!currentState.refreshToken,
-        hasUser: !!currentState.user,
-        isAuthenticated: currentState.isAuthenticated,
-        isInitialized: currentState.isInitialized
-      });
-
-      // 检查localStorage存储
-      console.log('💾 检查存储状态...');
-
-      if (currentState.isAuthenticated && currentState.accessToken) {
-        setSuccess('登录成功！正在跳转到首页...');
-        
-        // 延迟跳转，让用户看到成功消息
-        setTimeout(() => {
-          console.log('🔄 跳转到首页');
-          navigate('/', { replace: true });
-        }, 1500);
+      await authService.login(values);
+      if (!useAuthStore.getState().isAuthenticated) setError('登录状态未建立，请重试。');
+    } catch (cause) {
+      const err = asHttpError(cause);
+      if (err.response?.status === 401) {
+        setError('用户名或密码错误。');
+      } else if (!err.response || [502, 503, 504].includes(err.response.status)) {
+        setError('无法连接网关，请检查服务后重试。');
+        void checkBackend();
       } else {
-        throw new Error('登录响应正常，但认证状态未正确设置');
+        setError(err.response.data?.message || '登录失败，请重试。');
       }
-
-    } catch (caught) {
-      const err = asHttpError(caught);
-      console.error('❌ 登录失败:', err);
-      
-      let errorMessage = '登录失败，请重试。';
-      
-      if (err.name === 'NetworkError') {
-        errorMessage = '网络连接失败，请检查后端服务是否运行。';
-        setBackendStatus('offline');
-      } else if (err.name === 'AuthExpiredError') {
-        errorMessage = '认证已过期，请重新登录。';
-      } else if (err.response?.status === 401) {
-        errorMessage = '用户名或密码错误，请检查后重试。';
-      } else if (err.response?.status === 400) {
-        errorMessage = err.response.data?.message || '请求参数错误，请检查输入。';
-      } else if (err.response?.status === 500) {
-        errorMessage = '服务器内部错误，请稍后重试。';
-      } else if (err.message) {
-        errorMessage = err.message;
-      }
-      
-      setError(errorMessage);
     } finally {
       setLoading(false);
     }
   };
 
-  const renderBackendStatus = () => {
-    switch (backendStatus) {
-      case 'checking':
-        return (
-          <Alert
-            message="检查后端服务状态中..."
-            type="info"
-            showIcon
-            icon={<WifiOutlined spin />}
-            style={{ marginBottom: 16 }}
-          />
-        );
-      case 'online':
-        return (
-          <Alert
-            message="后端服务正常"
-            type="success"
-            showIcon
-            icon={<CheckCircleOutlined />}
-            style={{ marginBottom: 16 }}
-          />
-        );
-      case 'offline':
-        return (
-          <Alert
-            message="后端服务不可用"
-            description="请确认麦恩数驿网关服务已启动，并运行在端口8081上。"
-            type="error"
-            showIcon
-            icon={<ExclamationCircleOutlined />}
-            style={{ marginBottom: 16 }}
-            action={
-              <Button size="small" onClick={checkBackendStatus}>
-                重新检查
-              </Button>
-            }
-          />
-        );
-    }
-  };
+  if (isAuthenticated) return <Navigate to="/" replace />;
 
   return (
-    <div style={{ 
-      display: 'flex', 
-      justifyContent: 'center', 
-      alignItems: 'center', 
-      minHeight: '100vh', 
-      background: 'linear-gradient(135deg, #081A3A 0%, #0066FF 100%)',
-      padding: '20px'
-    }}>
-      <Card style={{ 
-        width: 450, 
-        boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
-        borderRadius: '12px'
-      }}>
-        {/* 标题 */}
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <img src="/logo-mark.svg" alt="" width={72} height={72} />
-          <Title level={2} style={{ color: '#0066FF', marginTop: 12, marginBottom: 8 }}>
-            麦恩数驿
-          </Title>
-          <Text type="secondary">Maien Relay · 物联网数据网关管理系统</Text>
+    <main className="login-page">
+      <section className="login-shell" aria-label="麦恩数驿登录">
+        <div className="login-brand-panel">
+          <div className="login-brand">
+            <img src="/logo-mark.svg" alt="" width={54} height={54} />
+            <div><strong>麦恩数驿</strong><span>Maien Relay</span></div>
+          </div>
+          <div className="login-signal-lines" aria-hidden="true"><span /><span /><span /><span /></div>
+          <p>物联网数据网关</p>
         </div>
-
-        {/* 后端状态 */}
-        {renderBackendStatus()}
-
-        {/* 错误和成功消息 */}
-        {error && (
-          <Alert 
-            message={error} 
-            type="error" 
-            showIcon 
-            closable
-            onClose={() => setError(null)}
-            style={{ marginBottom: 16 }} 
-          />
-        )}
-        
-        {success && (
-          <Alert 
-            message={success} 
-            type="success" 
-            showIcon 
-            style={{ marginBottom: 16 }} 
-          />
-        )}
-
-        <Divider />
-
-        {/* 登录表单 */}
-        <Form
-          form={form}
-          name="login"
-          initialValues={{ 
-            username: 'admin'
-          }}
-          onFinish={onFinish}
-          size="large"
-        >
-          <Form.Item
-            name="username"
-            rules={[
-              { required: true, message: '请输入用户名' },
-              { min: 3, message: '用户名至少3个字符' }
-            ]}
-          >
-            <Input 
-              prefix={<UserOutlined />} 
-              placeholder="用户名"
-              autoComplete="username"
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="password"
-            rules={[
-              { required: true, message: '请输入密码' },
-              { min: 6, message: '密码至少6个字符' }
-            ]}
-          >
-            <Input.Password 
-              prefix={<LockOutlined />} 
-              placeholder="密码"
-              autoComplete="current-password"
-            />
-          </Form.Item>
-
-          <Form.Item>
-            <Button 
-              type="primary" 
-              htmlType="submit" 
-              loading={loading}
-              disabled={backendStatus === 'offline'}
-              style={{ width: '100%', height: '45px' }}
-            >
-              {loading ? '登录中...' : '登录'}
-            </Button>
-          </Form.Item>
-        </Form>
-
-        <Divider />
-
-        {/* 调试工具 */}
-        {process.env.NODE_ENV === 'development' && (
-          <Space direction="vertical" style={{ width: '100%' }} size="small">
-            <Text type="secondary" style={{ fontSize: '12px' }}>
-              开发模式调试工具
-            </Text>
-            <Space>
-              <Button 
-                size="small" 
-                onClick={() => console.log('Storage:', localStorage.getItem('accessToken'))}
-              >
-                检查存储
-              </Button>
-              <Button 
-                size="small" 
-                onClick={() => console.log('Auth Store:', useAuthStore.getState())}
-              >
-                调试认证
-              </Button>
-              <Button 
-                size="small" 
-                onClick={checkBackendStatus}
-              >
-                检查后端
-              </Button>
-            </Space>
-          </Space>
-        )}
-      </Card>
-    </div>
+        <div className="login-form-panel">
+          <h1>登录网关</h1>
+          <div className="login-endpoint">
+            <Badge status={backendStatus === 'online' ? 'success' : backendStatus === 'offline' ? 'error' : 'processing'}
+              text={backendStatus === 'online' ? '网关可访问' : backendStatus === 'offline' ? '网关暂不可访问' : '正在检查网关'} />
+            {backendStatus === 'offline' && (
+              <Button type="text" size="small" icon={<ReloadOutlined />} onClick={() => void checkBackend()}>重试</Button>
+            )}
+          </div>
+          {error && <Alert className="login-alert" message={error} type="error" showIcon />}
+          <Form name="login" layout="vertical" initialValues={{ username: 'admin' }}
+            onFinish={onFinish} size="large" requiredMark={false}>
+            <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
+              <Input prefix={<UserOutlined />} autoComplete="username" />
+            </Form.Item>
+            <Form.Item name="password" label="密码" rules={[{ required: true, message: '请输入密码' }]}>
+              <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" loading={loading} block>登录</Button>
+          </Form>
+        </div>
+      </section>
+    </main>
   );
-};
-
-export default Login;
+}

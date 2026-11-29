@@ -14,6 +14,9 @@ import (
 	"github.com/y001j/iot-gateway/internal/model"
 )
 
+// LegacyNATSSubscriberType 标识早期用来分发 NATS 订阅的连接器。
+const LegacyNATSSubscriberType = "nats_subscriber"
+
 // NATSSubscriberSink 是一个可配置的NATS订阅器sink
 // 它可以从NATS总线订阅不同类型的数据：原始数据、规则数据、告警数据
 type NATSSubscriberSink struct {
@@ -82,7 +85,7 @@ type FilterRule struct {
 
 func init() {
 	// 注册NATS订阅器sink工厂
-	Register("nats_subscriber", func() Sink {
+	Register(LegacyNATSSubscriberType, func() Sink {
 		return NewNATSSubscriberSink()
 	})
 }
@@ -90,7 +93,7 @@ func init() {
 // NewNATSSubscriberSink 创建新的NATS订阅器sink
 func NewNATSSubscriberSink() *NATSSubscriberSink {
 	return &NATSSubscriberSink{
-		BaseSink: NewBaseSink("nats_subscriber"),
+		BaseSink: NewBaseSink(LegacyNATSSubscriberType),
 		dataChan: make(chan model.Point, 1000),
 	}
 }

@@ -28,6 +28,7 @@ type BaseAdapter struct {
 	lastDataPointTime time.Time
 	lastError         error
 	// 响应时间统计
+	pointObserver atomic.Pointer[func(model.Point)]
 	responseTimes []float64 // 最近的响应时间记录
 	// 健康状态
 	healthStatus    string
@@ -61,8 +62,10 @@ func (b *BaseAdapter) IsRunning() bool {
 // SetRunning 设置适配器运行状态
 func (b *BaseAdapter) SetRunning(running bool) {
 	if running {
-		atomic.StoreInt32(&b.running, 1)
+		b.mu.Lock()
 		b.startTime = time.Now()
+		atomic.StoreInt32(&b.running, 1)
+		b.mu.Unlock()
 	} else {
 		atomic.StoreInt32(&b.running, 0)
 	}
@@ -206,12 +209,24 @@ func (b *BaseAdapter) RecordDataOperation(startTime time.Time) {
 	b.AddResponseTime(responseTimeMs)
 }
 
+// SetPointObserver 设置网关在数据点进入管道后调用的观察函数。
+func (b *BaseAdapter) SetPointObserver(observer func(model.Point)) {
+	b.pointObserver.Store(&observer)
+}
+
+func (b *BaseAdapter) ObserveDataPoint(point model.Point) {
+	if observer := b.pointObserver.Load(); observer != nil {
+		(*observer)(point)
+	}
+}
+
 // SafeSendDataPoint 安全发送数据点，包含错误处理和响应时间统计
 func (b *BaseAdapter) SafeSendDataPoint(ch chan<- model.Point, point model.Point, operationStart time.Time) {
 	select {
 	case ch <- point:
 		// 成功发送，更新指标并记录响应时间
 		b.IncrementDataPointsWithTiming(operationStart)
+		b.ObserveDataPoint(point)
 	default:
 		// 缓冲区已满，记录错误
 		err := fmt.Errorf("buffer full, dropped data point for key %s", point.Key)

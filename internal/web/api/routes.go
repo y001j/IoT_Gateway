@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/nats-io/nats.go"
+	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/web/middleware"
 	"github.com/y001j/iot-gateway/internal/web/services"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 // RouteOptions 路由选项
 type RouteOptions struct {
+	BuildVersion string
 	// AllowedOrigins 允许跨域访问的来源白名单（web_ui.cors.allowed_origins）。
 	// 为空时不返回任何 CORS 头：同源访问（同域部署或通过 Vite 代理）不受影响，
 	// 第三方网站无法跨域调用 API。包含 "*" 时允许任意来源，但不允许携带凭证。
@@ -32,6 +34,7 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 	// 创建处理器
 	authHandler := NewAuthHandler(svc.Auth)
 	systemHandler := NewSystemHandlerWithServices(svc)
+	systemHandler.buildVersion = opt.BuildVersion
 	pluginHandler := NewPluginHandler(svc.Plugin)
 	ruleHandler := NewRuleHandler(svc.Rule)
 	alertHandler := NewAlertHandler(svc.Alert)
@@ -48,10 +51,7 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 	// 令牌签发和校验必须使用同一个密钥（配置未设置时由认证服务自动生成）
 	jwtSecret := svc.Auth.JWTSecret()
 	// 每个请求都校验会话仍然存在：登出、修改密码后旧令牌立即失效
-	sessionCheck := middleware.TokenValidator(func(token string) error {
-		_, err := svc.Auth.ValidateToken(token)
-		return err
-	})
+	authenticate := middleware.JWTSessionMiddleware(jwtSecret, svc.Auth.ValidateToken)
 
 	// API v1 路由组
 	v1 := router.Group("/api/v1")
@@ -65,14 +65,14 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 
 		// WebSocket 路由（需要认证）
 		wsProtected := v1.Group("/ws")
-		wsProtected.Use(middleware.JWTMiddleware(jwtSecret, sessionCheck))
+		wsProtected.Use(authenticate, restrictControlAccount)
 		{
 			wsProtected.GET("/realtime", wsHandler.HandleWebSocket)
 		}
 
 		// WebSocket 管理路由（需要认证）
 		wsManagement := v1.Group("/websocket")
-		wsManagement.Use(middleware.JWTMiddleware(jwtSecret, sessionCheck))
+		wsManagement.Use(authenticate, restrictControlAccount)
 		{
 			// WebSocket 统计信息（所有用户）
 			wsManagement.GET("/stats", wsHandler.GetWebSocketStats)
@@ -92,7 +92,7 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 
 		// 需要认证的路由
 		protected := v1.Group("/")
-		protected.Use(middleware.JWTMiddleware(jwtSecret, sessionCheck))
+		protected.Use(authenticate, restrictControlAccount)
 		// 写操作需要 operator 或 admin 角色（以前任何已登录用户都能启停插件、修改规则）
 		op := middleware.RequireRole("operator")
 		// 通知渠道包含 webhook 地址、邮件密码等敏感信息，仅管理员可管理
@@ -124,13 +124,19 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 					adminSystem.PUT("/config", systemHandler.UpdateConfig)
 					adminSystem.POST("/config/validate", systemHandler.ValidateConfig)
 					adminSystem.POST("/restart", systemHandler.Restart)
+					adminSystem.POST("/control-accounts", systemHandler.createControlAccount)
+					adminSystem.DELETE("/control-accounts/:id", systemHandler.deleteControlAccount)
+					adminSystem.GET("/diagnostics", systemHandler.downloadDiagnostics)
 				}
 			}
 
 			// 插件管理
+			admin := middleware.RequireRole("admin")
+			protected.GET("/plugin-types", admin, pluginHandler.GetBuiltinPluginTypes)
 			plugins := protected.Group("/plugins")
 			{
 				plugins.GET("", pluginHandler.GetPlugins)
+				plugins.POST("", admin, pluginHandler.CreatePluginInstance)
 				plugins.GET("/:id", pluginHandler.GetPlugin)
 				plugins.POST("/:id/start", op, pluginHandler.StartPlugin)
 				plugins.POST("/:id/stop", op, pluginHandler.StopPlugin)
@@ -138,7 +144,7 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 
 				// 管理员权限
 				adminPlugins := plugins.Group("/")
-				adminPlugins.Use(middleware.RequireRole("admin"))
+				adminPlugins.Use(admin)
 				{
 					adminPlugins.DELETE("/:id", pluginHandler.DeletePlugin)
 					adminPlugins.PUT("/:id/config", pluginHandler.UpdatePluginConfig)
@@ -207,8 +213,6 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 						adapters.GET("/status", monitoringHandler.GetAdapterStatus)
 						adapters.GET("/data-flow", monitoringHandler.GetDataFlowMetrics)
 						adapters.GET("/:name/diagnostics", monitoringHandler.GetAdapterDiagnostics)
-						adapters.POST("/:name/test-connection", op, monitoringHandler.TestAdapterConnection)
-						adapters.GET("/:name/performance", monitoringHandler.GetAdapterPerformance)
 
 						// 管理员权限
 						adminAdapters := adapters.Group("/")
@@ -225,7 +229,24 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 			control := protected.Group("/control")
 			{
 				control.GET("/points", controlHandler.GetWritablePoints)
-				control.POST("/write", op, controlHandler.WritePoint)
+				writers := middleware.RequireRole("operator", southbound.ControlAccountRole)
+				control.POST("/write", writers, controlHandler.WritePoint)
+				control.GET("/records", writers, controlHandler.getControlRecords)
+			}
+
+			devices := protected.Group("/devices")
+			{
+				devices.GET("", controlHandler.listDevices)
+				devices.POST("", adm, controlHandler.createDevice)
+				devices.DELETE("", adm, controlHandler.deleteDevice)
+				devices.GET("/adapters", adm, controlHandler.listDeviceAdapters)
+				devices.GET("/detail", controlHandler.getDevice)
+				devices.GET("/profile", adm, controlHandler.getDeviceProfile)
+				devices.PUT("/profile", adm, controlHandler.saveDeviceProfile)
+				devices.GET("/operators", adm, controlHandler.listOperators)
+				devices.GET("/simulators", adm, controlHandler.listSimulators)
+				devices.POST("/simulators/:protocol/start", adm, controlHandler.startSimulator)
+				devices.POST("/simulators/:protocol/stop", adm, controlHandler.stopSimulator)
 			}
 
 			// 本地近期数据查询（需要 storage.enabled）
@@ -255,7 +276,7 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 	// 健康检查端点（无需认证）：有运维接口时返回网关的真实健康状态（以前固定返回 ok）
 	if opt.OpsHandler != nil {
 		ops := gin.WrapH(opt.OpsHandler)
-		for _, p := range []string{"/health", "/metrics", "/info", "/storage"} {
+		for _, p := range []string{"/health", "/ready", "/metrics", "/info", "/storage"} {
 			router.GET(p, ops)
 			router.OPTIONS(p, ops)
 		}

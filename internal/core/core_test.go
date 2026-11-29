@@ -159,9 +159,9 @@ func TestUpdateRuleEngineMetrics(t *testing.T) {
 // 没有被配置使用的类型（redis、influxdb 等）让网关一直显示 degraded
 func TestHealthAndMetricsCountConfiguredInstances(t *testing.T) {
 	rt := newTestRuntime(t)
-	rt.V.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m1", "type": "mock",
-		"config": map[string]interface{}{"name": "m1", "type": "mock", "interval": "50ms",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k", "min_value": 1.0, "max_value": 2.0}}}}})
+	rt.V.Set("southbound.adapters", []interface{}{map[string]interface{}{"name": "m1", "type": "test_source",
+		"config": map[string]interface{}{"name": "m1", "type": "test_source", "interval": "50ms",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "d", "key": "k", "value": 1.5}}}}})
 	rt.V.Set("northbound.sinks", []interface{}{
 		map[string]interface{}{"name": "c1", "type": "console", "params": map[string]interface{}{}},
 		map[string]interface{}{"name": "mq", "type": "mqtt", "enabled": false},

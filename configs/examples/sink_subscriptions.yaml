@@ -1,0 +1,23 @@
+# 将所需实例按名称合并到 northbound.sinks。
+northbound:
+  sinks:
+    # 原始温度数据经采集管道分发，并按设备和数据键筛选。
+    - name: temperature_console
+      type: console
+      subscriptions: ["iot.data.>"]
+      filter:
+        devices: ["sensor_*"]
+        keys: ["temperature"]
+
+    # 直接订阅聚合和转换结果。
+    - name: processed_console
+      type: console
+      subscriptions:
+        - "iot.rules.aggregate.>"
+        - { subject: "transformed.>", data_type: rule }
+
+    # 单独输出告警。
+    - name: alert_console
+      type: console
+      subscriptions:
+        - { subject: "iot.alerts.>", data_type: alert }

@@ -737,7 +737,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
             </Select>
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Space>
+            <Space wrap>
               <Button
                 size="small"
                 icon={isPaused ? <PlayCircleOutlined /> : <PauseOutlined />}
@@ -757,7 +757,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           </Col>
           {enableCompositeDataViewer && compositeData.length > 0 && (
             <Col xs={24} sm={12} md={6}>
-              <Space>
+              <Space wrap>
                 <span style={{ fontSize: '12px' }}>复合数据:</span>
                 <Switch
                   size="small"
@@ -782,7 +782,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           )}
           
           <Col xs={24} sm={12} md={6}>
-            <Space>
+            <Space wrap>
               <Button
                 size="small"
                 icon={<DownloadOutlined />}
@@ -858,7 +858,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           showIcon
           style={{ marginBottom: 16 }}
           action={
-            <Space>
+            <Space wrap>
               <Button size="small" onClick={fetchApiData} loading={apiLoading}>
                 刷新API
               </Button>

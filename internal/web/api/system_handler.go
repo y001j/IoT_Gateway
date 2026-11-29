@@ -17,6 +17,7 @@ type SystemHandler struct {
 	*BaseHandler
 	systemService services.SystemService
 	metrics       *metrics.LightweightMetrics
+	buildVersion  string
 }
 
 // NewSystemHandler 创建系统处理器

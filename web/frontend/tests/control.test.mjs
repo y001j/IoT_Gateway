@@ -72,3 +72,19 @@ test('固定值类型和恢复值', () => {
   assert.deepEqual(setResetValue({ a: 1 }, false), { a: 1, reset_value: false });
   assert.deepEqual(setResetValue({ a: 1, reset_value: false }, undefined), { a: 1 });
 });
+
+test('明确选择开关值并保留 64 位整数原文', () => {
+  assert.equal(parseWriteValue({ data_type: 'bool' }, undefined).ok, false);
+  assert.deepEqual(parseWriteValue({ data_type: 'bool' }, false), { ok: true, value: false });
+  assert.deepEqual(parseWriteValue({ data_type: 'int' }, '18446744073709551615'), {
+    ok: true, value: '18446744073709551615',
+  });
+  assert.deepEqual(parseWriteValue({ data_type: 'string' }, ''), { ok: true, value: '' });
+});
+
+test('点位身份不会因设备 ID 或点位名含有分隔符而冲突', () => {
+  assert.notEqual(
+    pointId({ adapter: 'a', device_id: 'line\u001f1', key: 'temp' }),
+    pointId({ adapter: 'a', device_id: 'line', key: '1\u001ftemp' }),
+  );
+});

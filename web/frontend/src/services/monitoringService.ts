@@ -1,163 +1,22 @@
 import api from './api';
 import type {
+  AdapterStatusResponse,
   DataFlowMetricsResponse,
   AdapterDiagnosticsResponse,
-  AdapterStatus,
-  SinkStatus,
-  ConnectionOverview,
-  DataFlowMetrics,
   AdapterDiagnostics,
 } from '../types/monitoring';
 import type { BaseResponse } from '../types/common';
 
-import type { Plugin, PluginStats } from '../types/plugin';
 class MonitoringService {
   private baseUrl = '/monitoring';
 
   /**
-   * 获取插件信息（适配器和连接器）
+   * 适配器和连接器实例的状态（健康状态和指标来自插件实例本身）。
+   * 以前用插件列表接口拼装：健康状态按"运行/停止"推测，运行时间直接请求 8080 端口（跨域被拦截）
    */
-  async getPlugins(): Promise<{
-    adapters: AdapterStatus[];
-    sinks: SinkStatus[];
-  }> {
-    // 直接使用 api 实例调用插件API，它会自动处理认证
-    const [pluginsResponse, metricsResponse] = await Promise.all([
-      api.get('/plugins'),
-      fetch(`${import.meta.env.VITE_GATEWAY_URL || 'http://localhost:8080'}/metrics`).catch(() => null) // 从Gateway主服务获取轻量级指标
-    ]);
-    
-    const pluginsData = pluginsResponse.data;
-    let metrics = null;
-    
-    if (metricsResponse && metricsResponse.ok) {
-      metrics = await metricsResponse.json();
-      console.log('轻量级指标数据:', metrics);
-    }
-    
-    // 解析插件数据并转换为适配器和连接器格式
-    const adapters: AdapterStatus[] = [];
-    const sinks: SinkStatus[] = [];
-    
-    // 处理嵌套的数据结构 data.data.data
-    const plugins = pluginsData.data?.data || pluginsData.data || [];
-    console.log('插件API原始数据:', pluginsData);
-    console.log('解析出的插件数据:', plugins);
-    
-    if (Array.isArray(plugins)) {
-      await Promise.all((plugins as Array<Plugin & { error_count?: number }>).map(async (plugin) => {
-        // 计算真实运行时间
-        let connectionUptime = 0;
-        if (plugin.status === 'running' && metrics?.gateway?.start_time) {
-          const startTime = new Date(metrics.gateway.start_time);
-          const now = new Date();
-          connectionUptime = Math.floor((now.getTime() - startTime.getTime()) / 1000);
-        }
-        
-        // 获取插件统计数据
-        let pluginStats: PluginStats | null = null;
-        try {
-          const statsResponse = await api.get(`/plugins/${plugin.name}/stats`);
-          pluginStats = statsResponse.data.data;
-        } catch (error) {
-          console.warn(`获取插件 ${plugin.name} 统计数据失败:`, error);
-        }
-        
-        // 获取真实的响应时间数据
-        const responseTimeMs = pluginStats?.average_latency || 
-          (plugin.status === 'running' ? (metrics?.connections?.average_response_time_ms || 0) : 0);
-        
-        // 获取真实的错误数据
-        const errorsCount = pluginStats?.errors_total || plugin.error_count || 0;
-        
-        const baseInfo = {
-          name: plugin.name,
-          type: plugin.type,
-          status: (['running', 'stopped', 'error'].includes(plugin.status) ? plugin.status : 'error') as AdapterStatus['status'],
-          health: (plugin.status === 'running' ? 'healthy' : plugin.status === 'stopped' ? 'degraded' : 'unhealthy') as 'healthy' | 'degraded' | 'unhealthy',
-          health_message: plugin.status === 'running' ? '运行正常' : plugin.status === 'stopped' ? '已停止' : '未知状态',
-          connection_uptime: pluginStats?.uptime_seconds || connectionUptime,
-          errors_count: errorsCount,
-          response_time_ms: responseTimeMs,
-          last_seen: new Date().toISOString(),
-        };
-        
-        if (plugin.type === 'adapter') {
-          // 使用插件统计接口返回的该适配器的真实数据点数。
-          // 以前把网关总数据点数平均分给每个运行中的适配器，显示的是估算值
-          const dataPointsCount = plugin.status === 'running' ? (pluginStats?.data_points_total || 0) : 0;
-
-          adapters.push({
-            ...baseInfo,
-            data_points_count: dataPointsCount,
-            last_error: '',
-            tags: {},
-          });
-        } else if (plugin.type === 'sink') {
-          // 使用插件统计接口返回的该连接器的真实发送量（以前同样是平均估算）
-          const messagesPublished = plugin.status === 'running' ? (pluginStats?.data_points_total || 0) : 0;
-
-          sinks.push({
-            ...baseInfo,
-            messages_published: messagesPublished,
-            last_error: '',
-            tags: {},
-          });
-        }
-      }));
-    }
-    
-    console.log('解析后的适配器:', adapters);
-    console.log('解析后的连接器:', sinks);
-    
-    return { adapters, sinks };
-  }
-
-  /**
-   * 获取适配器状态列表
-   */
-  async getAdapterStatus(): Promise<{
-    adapters: AdapterStatus[];
-    sinks: SinkStatus[];
-    overview: ConnectionOverview;
-  }> {
-    try {
-      // 先尝试使用新的plugins端点
-      const { adapters, sinks } = await this.getPlugins();
-      
-      // 从轻量级指标服务获取概览数据
-      let lightweightMetrics;
-      try {
-        lightweightMetrics = await fetch(`${import.meta.env.VITE_GATEWAY_URL || 'http://localhost:8080'}/metrics`).then(res => res.json());
-      } catch (metricsError) {
-        console.warn('轻量级指标服务不可用，使用默认值:', metricsError);
-        lightweightMetrics = {
-          gateway: { status: 'running', total_adapters: adapters.length, running_adapters: adapters.filter(a => a.status === 'running').length, total_sinks: sinks.length, running_sinks: sinks.filter(s => s.status === 'running').length },
-          connections: { active_connections: adapters.length + sinks.length },
-          data: { data_points_per_second: 0 },
-          errors: { errors_per_second: 0 }
-        };
-      }
-      
-      const overview: ConnectionOverview = {
-        system_health: lightweightMetrics.gateway.status === 'running' ? 'healthy' : 'degraded',
-        active_connections: lightweightMetrics.connections.active_connections,
-        total_adapters: lightweightMetrics.gateway.total_adapters,
-        running_adapters: lightweightMetrics.gateway.running_adapters,
-        healthy_adapters: adapters.filter(a => a.health === 'healthy').length,
-        total_sinks: lightweightMetrics.gateway.total_sinks,
-        running_sinks: lightweightMetrics.gateway.running_sinks,
-        healthy_sinks: sinks.filter(s => s.health === 'healthy').length,
-        total_data_points_per_sec: lightweightMetrics.data.data_points_per_second,
-        total_errors_per_sec: lightweightMetrics.errors.errors_per_second,
-        top_adapters_by_traffic: [],
-      };
-      
-      return { adapters, sinks, overview };
-    } catch (error) {
-      console.error('获取适配器状态失败:', error);
-      throw error;
-    }
+  async getStatus(): Promise<AdapterStatusResponse['data']> {
+    const response = await api.get<AdapterStatusResponse>(`${this.baseUrl}/adapters/status`);
+    return response.data.data;
   }
 
   /**
@@ -166,12 +25,7 @@ class MonitoringService {
   async getDataFlowMetrics(params?: {
     time_range?: string;
     limit?: number;
-  }): Promise<{
-    metrics: DataFlowMetrics[];
-    time_range: string;
-    granularity: string;
-    total_points: number;
-  }> {
+  }): Promise<DataFlowMetricsResponse['data']> {
     const searchParams = new URLSearchParams();
     if (params?.time_range) {
       searchParams.append('time_range', params.time_range);
@@ -193,30 +47,6 @@ class MonitoringService {
       `${this.baseUrl}/adapters/${encodeURIComponent(adapterName)}/diagnostics`
     );
     return response.data.data;
-  }
-
-  /**
-   * 测试适配器连接
-   */
-  async testAdapterConnection(adapterName: string): Promise<BaseResponse & { error?: string }> {
-    const response = await api.post<BaseResponse & { error?: string }>(
-      `${this.baseUrl}/adapters/${encodeURIComponent(adapterName)}/test-connection`
-    );
-    return response.data;
-  }
-
-  /**
-   * 获取适配器性能指标
-   */
-  async getAdapterPerformance(adapterName: string, period?: string): Promise<unknown> {
-    const searchParams = new URLSearchParams();
-    if (period) {
-      searchParams.append('period', period);
-    }
-
-    const url = `${this.baseUrl}/adapters/${encodeURIComponent(adapterName)}/performance${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
-    const response = await api.get<BaseResponse>(url);
-    return response.data;
   }
 
   /**
@@ -304,23 +134,6 @@ class MonitoringService {
   }
 
   /**
-   * 获取健康状态颜色
-   */
-  getHealthColor(health: string): string {
-    switch (health) {
-      case 'healthy':
-        return 'success';
-      case 'degraded':
-        return 'warning';
-      case 'unhealthy':
-        return 'error';
-      case 'unknown':
-      default:
-        return 'default';
-    }
-  }
-
-  /**
    * 获取状态文本
    */
   getStatusText(status: string): string {
@@ -337,59 +150,6 @@ class MonitoringService {
   }
 
   /**
-   * 获取健康状态文本
-   */
-  getHealthText(health: string): string {
-    switch (health) {
-      case 'healthy':
-        return '健康';
-      case 'degraded':
-        return '降级';
-      case 'unhealthy':
-        return '不健康';
-      case 'unknown':
-      default:
-        return '未知';
-    }
-  }
-
-  /**
-   * 计算健康评分
-   */
-  calculateHealthScore(adapter: AdapterStatus): number {
-    let score = 100;
-
-    // 状态影响
-    if (adapter.status === 'error') {
-      score -= 50;
-    } else if (adapter.status === 'stopped') {
-      score -= 30;
-    }
-
-    // 健康状态影响
-    if (adapter.health === 'unhealthy') {
-      score -= 30;
-    } else if (adapter.health === 'degraded') {
-      score -= 15;
-    }
-
-    // 错误率影响
-    if (adapter.data_points_count > 0) {
-      const errorRate = adapter.errors_count / adapter.data_points_count;
-      score -= errorRate * 20;
-    }
-
-    // 响应时间影响
-    if (adapter.response_time_ms > 1000) {
-      score -= 10;
-    } else if (adapter.response_time_ms > 500) {
-      score -= 5;
-    }
-
-    return Math.max(0, Math.min(100, score));
-  }
-
-  /**
    * 获取适配器图标
    */
   getAdapterIcon(type: string): string {
@@ -400,8 +160,6 @@ class MonitoringService {
         return '📡';
       case 'http':
         return '🌐';
-      case 'mock':
-        return '🎭';
       default:
         return '📱';
     }

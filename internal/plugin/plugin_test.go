@@ -16,12 +16,12 @@ import (
 	"github.com/y001j/iot-gateway/internal/northbound"
 	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/testutil"
+	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
 
 	// 注册内置适配器，用于校验仓库中的真实配置文件
-	_ "github.com/y001j/iot-gateway/internal/southbound/composite_mock"
 	_ "github.com/y001j/iot-gateway/internal/southbound/http"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
+	_ "github.com/y001j/iot-gateway/internal/southbound/mqtt_sub"
 )
 
 // fakeSink 记录收到的批次；可选地阻塞、返回错误或修改数据点
@@ -246,20 +246,20 @@ func TestPipelineFlushesByBatchSizeAndInterval(t *testing.T) {
 }
 
 func TestAdapterConfigData(t *testing.T) {
-	nested := map[string]interface{}{"name": "a", "type": "mock", "enabled": true, "config": map[string]interface{}{"x": 1}}
-	data, err := adapterConfigData(nested, "a", "mock")
-	if err != nil || string(data) != `{"name":"a","type":"mock","x":1}` {
+	nested := map[string]interface{}{"name": "a", "type": "test_source", "enabled": true, "config": map[string]interface{}{"x": 1}}
+	data, err := adapterConfigData(nested, "a", "test_source")
+	if err != nil || string(data) != `{"name":"a","type":"test_source","x":1}` {
 		t.Fatalf("嵌套配置缺少 name/type 时应补上: %s %v", data, err)
 	}
-	full := map[string]interface{}{"config": map[string]interface{}{"name": "inner", "type": "mock", "x": 1}}
-	if data, _ := adapterConfigData(full, "a", "mock"); string(data) != `{"name":"inner","type":"mock","x":1}` {
+	full := map[string]interface{}{"config": map[string]interface{}{"name": "inner", "type": "test_source", "x": 1}}
+	if data, _ := adapterConfigData(full, "a", "test_source"); string(data) != `{"name":"inner","type":"test_source","x":1}` {
 		t.Fatalf("嵌套配置已有 name/type 时原样使用: %s", data)
 	}
 	flat := map[string]interface{}{"name": "a", "enabled": true, "interval": "1s"}
-	data, _ = adapterConfigData(flat, "a", "mock")
+	data, _ = adapterConfigData(flat, "a", "test_source")
 	var m map[string]interface{}
 	json.Unmarshal(data, &m)
-	if _, ok := m["enabled"]; ok || m["type"] != "mock" || m["interval"] != "1s" {
+	if _, ok := m["enabled"]; ok || m["type"] != "test_source" || m["interval"] != "1s" {
 		t.Fatalf("新格式配置 = %v", m)
 	}
 }
@@ -281,9 +281,6 @@ func TestRepoConfigAdaptersInit(t *testing.T) {
 			am, _ := item.(map[string]interface{})
 			name, _ := am["name"].(string)
 			typ, _ := am["type"].(string)
-			if enabled, ok := am["enabled"].(bool); ok && !enabled {
-				continue
-			}
 			adapter, ok := southbound.Create(typ)
 			if !ok {
 				continue // 外部插件类型
@@ -296,6 +293,26 @@ func TestRepoConfigAdaptersInit(t *testing.T) {
 				t.Errorf("%s: 适配器 %s(%s) 初始化失败: %v", file, name, typ, err)
 			}
 		}
+	}
+}
+
+func TestRepoSimulatorPresetsAreListedButDisabled(t *testing.T) {
+	v := viper.New()
+	v.SetConfigFile("../../config.yaml")
+	if err := v.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"sim_mqtt": "mqtt_sub", "sim_http": "http", "modbus_demo": "modbus"}
+	for _, inst := range NewManager(t.TempDir(), nil, v).InstanceStatuses() {
+		if kind, ok := want[inst.Name]; ok {
+			if inst.Type != kind || inst.Kind != string(TypeAdapter) || inst.Enabled || inst.Running {
+				t.Errorf("预置适配器状态错误: %+v", inst)
+			}
+			delete(want, inst.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("缺少预置适配器: %v", want)
 	}
 }
 

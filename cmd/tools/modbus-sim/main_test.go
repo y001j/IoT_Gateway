@@ -9,21 +9,25 @@ import (
 
 	"github.com/spf13/viper"
 	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/iot-gateway/internal/simulator"
 	"github.com/y001j/iot-gateway/internal/southbound/modbus"
 )
 
-// config.yaml 中的 modbus_demo 实例（默认禁用，TestRepoConfigAdaptersInit 不校验它）连接模拟器后能采集和写入
+// config.yaml 中的 modbus_demo 实例连接模拟器后能采集和写入
 func TestRepoModbusDemoWithSimulator(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	s := newSim()
-	stop := make(chan struct{})
-	defer close(stop)
-	go s.run(stop)
-	go s.acceptLoop(ln)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- simulator.ServeModbusTCP(ctx, ln) }()
+	defer func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	}()
 
 	v := viper.New()
 	v.SetConfigFile("../../../config.yaml")
@@ -88,7 +92,6 @@ func TestRepoModbusDemoWithSimulator(t *testing.T) {
 	if len(a.WritablePoints()) != 4 {
 		t.Fatalf("可写数据点: %+v", a.WritablePoints())
 	}
-	ctx := context.Background()
 	for k, val := range map[string]interface{}{"setpoint": 15.5, "pump_on": false, "remote_mode": true, "frequency": 38.5} {
 		if err := a.WritePoint(ctx, "chiller_1", k, val); err != nil {
 			t.Fatalf("写入 %s: %v", k, err)

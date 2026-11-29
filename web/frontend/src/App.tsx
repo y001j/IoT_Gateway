@@ -1,6 +1,6 @@
 import React, { useEffect, Suspense, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, theme, Spin, App as AntdApp } from 'antd';
+import { ConfigProvider, Spin, App as AntdApp } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useAuthStore } from './store/authStore';
 import ProtectedRoute from './components/router/ProtectedRoute';
@@ -102,46 +102,28 @@ function App() {
   return (
     <ConfigProvider 
       locale={zhCN}
+      button={{ autoInsertSpace: false }}
       theme={{
-        algorithm: theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#0066FF', // 品牌主色
-          colorSuccess: '#16a34a',
-          colorInfo: '#0066FF',
-          colorLink: '#0066FF',
-          borderRadius: 6,
+          colorPrimary: '#1554d1',
+          colorInfo: '#1554d1',
+          colorLink: '#1554d1',
+          colorSuccess: '#147d62',
+          colorText: '#15283e',
+          colorTextSecondary: '#526479',
+          colorBgLayout: '#f1f5f9',
+          colorBorder: '#d4dfea',
+          fontFamily: '"Aptos", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          controlHeight: 36,
         },
         components: {
-          Button: {
-            colorPrimary: '#0066FF',
-            colorPrimaryHover: '#0058DB',
-            colorPrimaryActive: '#004BBD',
-          },
-          Menu: {
-            colorPrimary: '#0066FF',
-            colorPrimaryBorder: '#0066FF',
-            colorPrimaryHover: '#0058DB',
-          },
-          Tabs: {
-            colorPrimary: '#0066FF',
-            colorPrimaryHover: '#0058DB',
-            colorPrimaryActive: '#004BBD',
-          },
-          Select: {
-            colorPrimary: '#0066FF',
-            colorPrimaryHover: '#0058DB',
-          },
-          Input: {
-            colorPrimary: '#0066FF',
-            colorPrimaryHover: '#0058DB',
-          },
-          Switch: {
-            colorPrimary: '#0066FF',
-          },
-          Progress: {
-            colorPrimary: '#0066FF',
-          },
-        }
+          Card: { headerFontSize: 15, headerHeight: 54, bodyPadding: 20, bodyPaddingSM: 14 },
+          Table: { headerBg: '#f3f6fa', headerColor: '#41566d', rowHoverBg: '#edf4ff' },
+          Tabs: { horizontalItemGutter: 22 },
+          Button: { primaryShadow: 'none', defaultShadow: 'none' },
+        },
       }}
     >
       <AntdApp>

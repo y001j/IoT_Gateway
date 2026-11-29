@@ -383,14 +383,20 @@ func TestAlertRulesChannelsAndMonitoringRoutes(t *testing.T) {
 	// 适配器监控（NATS 可用时注册）
 	for _, p := range []string{
 		"/api/v1/monitoring/adapters/status", "/api/v1/monitoring/adapters/data-flow?time_range=5m&limit=10",
-		"/api/v1/monitoring/adapters/mock1/diagnostics", "/api/v1/monitoring/adapters/mock1/performance?period=5m",
 	} {
 		if code, resp := doJSON(t, r, "GET", p, tok, nil); code != 200 {
 			t.Errorf("GET %s = %d %s", p, code, resp.Message)
 		}
 	}
-	if code, _ := doJSON(t, r, "POST", "/api/v1/monitoring/adapters/mock1/test-connection", tok, nil); code != 200 {
-		t.Errorf("测试连接失败: %d", code)
+	for _, query := range []string{"limit=-1", "limit=0", "time_range=oops", "time_range=0s"} {
+		path := "/api/v1/monitoring/adapters/data-flow?" + query
+		if code, _ := doJSON(t, r, "GET", path, tok, nil); code != 400 {
+			t.Errorf("GET %s = %d, want 400", path, code)
+		}
+	}
+	// 回归：以前对不存在的适配器也返回"连接正常"
+	if code, _ := doJSON(t, r, "GET", "/api/v1/monitoring/adapters/nope/diagnostics", tok, nil); code != 404 {
+		t.Errorf("诊断不存在的适配器应返回 404, got %d", code)
 	}
 	// 回归：以前不论适配器是否存在都返回成功，实际并没有重启
 	if code, _ := doJSON(t, r, "POST", "/api/v1/monitoring/adapters/nope/restart", tok, nil); code != 404 {

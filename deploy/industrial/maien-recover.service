@@ -1,0 +1,10 @@
+[Unit]
+Description=Recover unfinished Maien Relay software activation at boot
+Before=maien-gateway.service
+ConditionPathExists=|/opt/maien-gateway/trial.json
+ConditionPathExists=|/opt/maien-gateway/restore.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/maien-gatewayctl recover --boot

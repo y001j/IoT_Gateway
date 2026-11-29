@@ -14,7 +14,7 @@ export interface WritablePoint {
 
 /** 数据点的唯一标识（同名数据点可能属于不同的适配器） */
 export function pointId(p: Pick<WritablePoint, 'adapter' | 'device_id' | 'key'>): string {
-  return `${p.adapter}\u001f${p.device_id}\u001f${p.key}`;
+  return JSON.stringify([p.adapter, p.device_id, p.key]);
 }
 
 /** 范围显示：[min, max]、≥ min、≤ max，未配置时为空 */
@@ -30,8 +30,8 @@ export function formatRange(p: Pick<WritablePoint, 'min' | 'max'>): string {
 export type ParsedValue = { ok: true; value: boolean | number | string } | { ok: false; error: string };
 
 /** 校验并转换输入值；后端还会再校验一次（数据类型范围、换算后的整数范围等） */
-export function parseWriteValue(p: Pick<WritablePoint, 'data_type' | 'min' | 'max'>, input: unknown): ParsedValue {
-  if (input === undefined || input === null || input === '') return { ok: false, error: '请输入要写入的值' };
+export function parseWriteValue(p: Pick<WritablePoint, 'min' | 'max'> & { data_type: string }, input: unknown): ParsedValue {
+  if (input === undefined || input === null || (p.data_type !== 'string' && String(input).trim() === '')) return { ok: false, error: '请输入要写入的值' };
   switch (p.data_type) {
     case 'bool':
       if (typeof input === 'boolean') return { ok: true, value: input };
@@ -45,6 +45,11 @@ export function parseWriteValue(p: Pick<WritablePoint, 'data_type' | 'min' | 'ma
       if (p.data_type === 'int' && !Number.isInteger(n)) return { ok: false, error: '请输入整数' };
       if (typeof p.min === 'number' && n < p.min) return { ok: false, error: `不能小于 ${p.min}` };
       if (typeof p.max === 'number' && n > p.max) return { ok: false, error: `不能大于 ${p.max}` };
+      if (p.data_type === 'int' && !Number.isSafeInteger(n)) {
+        const exact = typeof input === 'string' ? input.trim() : '';
+        if (!/^[+-]?\d+$/.test(exact)) return { ok: false, error: '请以十进制输入大整数' };
+        return { ok: true, value: exact };
+      }
       return { ok: true, value: n };
     }
     default:
@@ -53,7 +58,7 @@ export function parseWriteValue(p: Pick<WritablePoint, 'data_type' | 'min' | 'ma
 }
 
 /** 确认框中显示的值 */
-export function describeValue(p: Pick<WritablePoint, 'data_type'>, value: boolean | number | string): string {
+export function describeValue(p: { data_type: string }, value: boolean | number | string): string {
   if (p.data_type === 'bool') return value ? '开（true）' : '关（false）';
   if (p.data_type === 'string') return `"${value}"`;
   return String(value);

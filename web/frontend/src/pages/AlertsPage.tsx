@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout/PageHeader';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Table,
@@ -725,9 +726,9 @@ export const AlertsPage: React.FC = () => {
           
           {/* 过滤器 */}
           <Card size="small" style={{ marginBottom: 16 }}>
-            <Row gutter={16}>
-              <Col span={4}>
-                <Select
+            <Row gutter={[12, 12]}>
+              <Col xs={24} sm={12} xl={4}>
+                <Select style={{ width: '100%' }}
                   placeholder="告警级别"
                   allowClear
                   value={alertFilters.level}
@@ -740,8 +741,8 @@ export const AlertsPage: React.FC = () => {
                   ))}
                 </Select>
               </Col>
-              <Col span={4}>
-                <Select
+              <Col xs={24} sm={12} xl={4}>
+                <Select style={{ width: '100%' }}
                   placeholder="告警状态"
                   allowClear
                   value={alertFilters.status}
@@ -754,7 +755,7 @@ export const AlertsPage: React.FC = () => {
                   ))}
                 </Select>
               </Col>
-              <Col span={4}>
+              <Col xs={24} sm={12} xl={4}>
                 <Input
                   placeholder="来源筛选"
                   allowClear
@@ -762,7 +763,7 @@ export const AlertsPage: React.FC = () => {
                   onChange={(e) => setAlertFilters({ ...alertFilters, source: e.target.value, page: 1 })}
                 />
               </Col>
-              <Col span={6}>
+              <Col xs={24} sm={12} xl={6}>
                 <Input.Search
                   placeholder="搜索告警"
                   allowClear
@@ -771,8 +772,8 @@ export const AlertsPage: React.FC = () => {
                   onSearch={() => refreshAlerts()}
                 />
               </Col>
-              <Col span={6}>
-                <Space>
+              <Col xs={24} sm={12} xl={6}>
+                <Space wrap>
                   <Button 
                     icon={<ReloadOutlined />} 
                     onClick={refreshAlerts}
@@ -797,6 +798,7 @@ export const AlertsPage: React.FC = () => {
           <Card>
             <Table
               columns={alertColumns}
+              scroll={{ x: 960 }}
               dataSource={alerts}
               rowKey="id"
               loading={loading}
@@ -841,6 +843,7 @@ export const AlertsPage: React.FC = () => {
           
           <Table
             columns={ruleColumns}
+            scroll={{ x: 960 }}
             dataSource={safeAlertRules}
             rowKey="id"
             loading={loading}
@@ -876,6 +879,7 @@ export const AlertsPage: React.FC = () => {
           
           <Table
             columns={channelColumns}
+            scroll={{ x: 960 }}
             dataSource={safeNotificationChannels}
             rowKey="id"
             loading={loading}
@@ -949,10 +953,7 @@ export const AlertsPage: React.FC = () => {
       <RealTimeAlertNotification enabled={true} position="topRight" />
       
       
-      <div style={{ marginBottom: 24 }}>
-        <h2>告警管理</h2>
-        <Text type="secondary">管理系统告警、告警规则和通知渠道</Text>
-      </div>
+      <PageHeader title="告警管理" description="查看告警并配置规则和通知渠道" />
 
       <Tabs
         activeKey={activeTab}
@@ -976,7 +977,7 @@ export const AlertsPage: React.FC = () => {
             <Input.TextArea rows={3} placeholder="请输入告警描述" />
           </Form.Item>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="level" label="告警级别" rules={[{ required: true }]}>
                 <Select placeholder="选择告警级别">
                   {ALERT_LEVELS.map(level => (
@@ -987,7 +988,7 @@ export const AlertsPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="source" label="告警来源">
                 <Input placeholder="请输入告警来源" />
               </Form.Item>
@@ -1018,7 +1019,7 @@ export const AlertsPage: React.FC = () => {
             <Input.TextArea rows={2} placeholder="请输入规则描述" />
           </Form.Item>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="level" label="告警级别" rules={[{ required: true }]}>
                 <Select placeholder="选择告警级别">
                   {ALERT_LEVELS.map(level => (
@@ -1029,7 +1030,7 @@ export const AlertsPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="enabled" label="启用状态" initialValue={true}>
                 <Select>
                   <Option value={true}>启用</Option>
@@ -1040,12 +1041,12 @@ export const AlertsPage: React.FC = () => {
           </Row>
           <Divider>告警条件</Divider>
           <Row gutter={16}>
-            <Col span={8}>
+            <Col xs={24} sm={8}>
               <Form.Item name="field" label="字段名" rules={[{ required: true }]}>
                 <Input placeholder="如: temperature" />
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={24} sm={8}>
               <Form.Item name="operator" label="操作符" rules={[{ required: true }]}>
                 <Select placeholder="选择操作符">
                   <Option value="gt">大于 (&gt;)</Option>
@@ -1056,7 +1057,7 @@ export const AlertsPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={24} sm={8}>
               <Form.Item name="value" label="阈值" rules={[{ required: true }]}>
                 <Input placeholder="如: 80" />
               </Form.Item>
@@ -1087,7 +1088,7 @@ export const AlertsPage: React.FC = () => {
             <Input placeholder="请输入渠道名称" />
           </Form.Item>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="type" label="渠道类型" rules={[{ required: true }]}>
                 <Select placeholder="选择渠道类型" onChange={handleChannelTypeChange}>
                   {NOTIFICATION_CHANNEL_TYPES.map(type => (
@@ -1098,7 +1099,7 @@ export const AlertsPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="enabled" label="启用状态" initialValue={true}>
                 <Select>
                   <Option value={true}>启用</Option>
@@ -1108,7 +1109,7 @@ export const AlertsPage: React.FC = () => {
             </Col>
           </Row>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="minLevel" label="自动通知" initialValue=""
                 tooltip="达到该级别的新告警自动发送到此渠道；选择不自动通知时，只在规则告警的 notify 中指定此渠道时发送">
                 <Select>
@@ -1119,7 +1120,7 @@ export const AlertsPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item name="notifyResolved" label="告警解决时通知" valuePropName="checked" initialValue={false}>
                 <Switch />
               </Form.Item>
@@ -1179,11 +1180,11 @@ export const AlertsPage: React.FC = () => {
             {/* 基本信息 */}
             <Card size="small" title="基本信息" style={{ marginBottom: 16 }}>
               <Row gutter={16}>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>告警ID: </Text>
                   <Text code>{selectedAlert.id}</Text>
                 </Col>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>状态: </Text>
                   <Tag 
                     color={alertService.getAlertStatusColor(selectedAlert.status)}
@@ -1198,13 +1199,13 @@ export const AlertsPage: React.FC = () => {
                 </Col>
               </Row>
               <Row gutter={16} style={{ marginTop: 8 }}>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>级别: </Text>
                   <Tag color={alertService.getAlertLevelColor(selectedAlert.level)}>
                     {alertService.getAlertLevelText(selectedAlert.level)}
                   </Tag>
                 </Col>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>来源: </Text>
                   <Text>{selectedAlert.source}</Text>
                 </Col>
@@ -1245,19 +1246,19 @@ export const AlertsPage: React.FC = () => {
               <Card size="small" title="设备信息" style={{ marginBottom: 16 }}>
                 <Row gutter={16}>
                   {selectedAlert.device_id && (
-                    <Col span={8}>
+                    <Col xs={24} sm={8}>
                       <Text strong>设备ID: </Text>
                       <Text code>{selectedAlert.device_id}</Text>
                     </Col>
                   )}
                   {selectedAlert.key && (
-                    <Col span={8}>
+                    <Col xs={24} sm={8}>
                       <Text strong>数据键: </Text>
                       <Text code>{selectedAlert.key}</Text>
                     </Col>
                   )}
                   {selectedAlert.value !== undefined && (
-                    <Col span={8}>
+                    <Col xs={24} sm={8}>
                       <Text strong>触发值: </Text>
                       <Text code>{JSON.stringify(selectedAlert.value)}</Text>
                     </Col>
@@ -1281,12 +1282,12 @@ export const AlertsPage: React.FC = () => {
             {/* 时间信息 */}
             <Card size="small" title="时间信息" style={{ marginBottom: 16 }}>
               <Row gutter={16}>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>创建时间: </Text>
                   <br />
                   <Text>{new Date(selectedAlert.createdAt).toLocaleString('zh-CN')}</Text>
                 </Col>
-                <Col span={12}>
+                <Col xs={24} sm={12}>
                   <Text strong>更新时间: </Text>
                   <br />
                   <Text>{new Date(selectedAlert.updatedAt).toLocaleString('zh-CN')}</Text>
@@ -1294,12 +1295,12 @@ export const AlertsPage: React.FC = () => {
               </Row>
               {selectedAlert.acknowledgedAt && (
                 <Row gutter={16} style={{ marginTop: 8 }}>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Text strong>确认时间: </Text>
                     <br />
                     <Text>{new Date(selectedAlert.acknowledgedAt).toLocaleString('zh-CN')}</Text>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Text strong>确认人: </Text>
                     <br />
                     <Text>{selectedAlert.acknowledgedBy || '未知'}</Text>
@@ -1308,12 +1309,12 @@ export const AlertsPage: React.FC = () => {
               )}
               {selectedAlert.resolvedAt && (
                 <Row gutter={16} style={{ marginTop: 8 }}>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Text strong>解决时间: </Text>
                     <br />
                     <Text>{new Date(selectedAlert.resolvedAt).toLocaleString('zh-CN')}</Text>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} sm={12}>
                     <Text strong>解决人: </Text>
                     <br />
                     <Text>{selectedAlert.resolvedBy || '未知'}</Text>

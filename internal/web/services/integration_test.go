@@ -21,9 +21,8 @@ import (
 	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
 	"github.com/y001j/iot-gateway/internal/testutil"
+	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
 	"github.com/y001j/iot-gateway/internal/web/models"
-
-	_ "github.com/y001j/iot-gateway/internal/southbound/mock"
 )
 
 // ---------- 用户存储：内存实现和 SQLite 实现行为一致 ----------
@@ -388,9 +387,9 @@ func newPluginManagerWithMock(t *testing.T, nc *nats.Conn) *plugin.Manager {
 	t.Helper()
 	v := viper.New()
 	v.Set("southbound.adapters", []interface{}{map[string]interface{}{
-		"name": "mock1", "type": "mock",
-		"config": map[string]interface{}{"name": "mock1", "type": "mock", "interval": "1s",
-			"data_points": []interface{}{map[string]interface{}{"device_id": "dev1", "key": "temp", "min_value": 1.0, "max_value": 2.0}},
+		"name": "mock1", "type": "test_source",
+		"config": map[string]interface{}{"name": "mock1", "type": "test_source", "interval": "1s",
+			"data_points": []interface{}{map[string]interface{}{"device_id": "dev1", "key": "temp", "value": 1.5}},
 			"password":    "secret"},
 	}})
 	mgr := plugin.NewManager(t.TempDir(), nc, v)
@@ -405,8 +404,6 @@ func TestAdapterMonitoringService(t *testing.T) {
 	mgr := newPluginManagerWithMock(t, nc)
 	s := NewAdapterMonitoringService(mgr, nc)
 	defer s.Stop()
-	s.TrackAdapterStart("mock")
-	s.TrackSinkStart("sink1")
 
 	// 按需订阅：查询数据流之前不订阅（以前常驻订阅 iot.data.> 并逐条解析）
 	if s.flows.active() {
@@ -445,6 +442,18 @@ func TestAdapterMonitoringService(t *testing.T) {
 		t.Fatal("每条消息都应计数")
 	}
 
+	// 回归：停止后重新订阅时清掉旧计数，否则速率按新的开始时间计算会成倍偏高
+	s.flows.stop()
+	if err := s.flows.ensureSubscribed(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.flows.metrics(time.Hour, time.Now())); n != 0 {
+		t.Fatalf("重新订阅后应从零开始统计，仍有 %d 个序列", n)
+	}
+	nc.Publish("iot.data.dev1.temp", []byte("{}"))
+	nc.Flush()
+	testutil.WaitFor(t, 3*time.Second, func() bool { return len(s.flows.metrics(time.Hour, time.Now())) == 1 }, "应重新统计")
+
 	// 空闲后退订；长时间无数据的序列被清理
 	s.flows.mu.Lock()
 	s.flows.lastQuery = time.Now().Add(-time.Hour)
@@ -460,9 +469,6 @@ func TestAdapterMonitoringService(t *testing.T) {
 		t.Fatalf("长时间无数据的序列应被清理: %+v", flow)
 	}
 
-	if cfg := s.sanitizeConfig(map[string]interface{}{"password": "x", "api_token": "y", "host": "h"}); cfg["password"] == "x" || cfg["api_token"] == "y" || cfg["host"] != "h" {
-		t.Fatalf("敏感配置未脱敏: %v", cfg)
-	}
 	if err := s.RestartAdapter("nope"); err == nil {
 		t.Fatal("重启不存在的适配器应报错")
 	}
@@ -474,7 +480,9 @@ func TestAdapterMonitoringService(t *testing.T) {
 // TestDataFlowTrackerRates 速率按计数快照计算，不受记录条数上限影响
 func TestDataFlowTrackerRates(t *testing.T) {
 	tr := newDataFlowTracker(nil)
-	tr.ensureSubscribed() // 没有 NATS 连接时无副作用
+	if err := tr.ensureSubscribed(); err == nil {
+		t.Fatal("没有 NATS 连接时应返回错误")
+	}
 	now := time.Now()
 	tr.subscribed = now.Add(-60 * time.Second)
 	msg := &nats.Msg{Subject: "iot.data.d.k", Data: []byte(`{"device_id":"d","key":"k","value":1}`)}
@@ -497,12 +505,19 @@ func TestDataFlowTrackerRates(t *testing.T) {
 	}
 	// 快照数量有上限
 	tr.maxSnaps = 3
-	for i := 0; i < 10; i++ {
-		tr.snapshot(now)
+	for _, age := range []time.Duration{6 * time.Second, 5 * time.Second, 4 * time.Second} {
+		tr.snapshot(now.Add(-age))
 	}
 	v, _ := tr.flows.Load("iot.data.d.k")
 	if n := len(v.(*flowCounter).snaps); n != 3 {
 		t.Fatalf("快照应保留最近 3 个, got %d", n)
+	}
+	for i := 0; i < 6; i++ {
+		tr.handle(msg)
+	}
+	m = tr.metrics(time.Hour, now)
+	if len(m) != 1 || !approxEq(m[0].DataPointsPerSec, 1) {
+		t.Fatalf("快照截断后应从最早保留的快照计算: %+v", m)
 	}
 	tr.stop()
 }
@@ -517,17 +532,17 @@ func TestPluginServiceWithAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := svc.GetPluginConfig("mock")
+	cfg, err := svc.GetPluginConfig("mock1")
 	if err != nil || cfg == nil {
 		t.Fatalf("获取插件配置失败: %v", err)
 	}
 	if _, err := svc.GetPluginConfig("nope"); err == nil {
 		t.Fatal("不存在的插件应报错")
 	}
-	if res, err := svc.ValidatePluginConfig("mock", map[string]interface{}{"interval": "1s"}); err != nil || res == nil {
+	if res, err := svc.ValidatePluginConfig("mock1", map[string]interface{}{"interval": "1s"}); err != nil || res == nil {
 		t.Fatalf("校验插件配置失败: %v", err)
 	}
-	stats, err := svc.GetPluginStats("mock")
+	stats, err := svc.GetPluginStats("mock1")
 	if err != nil || stats == nil {
 		t.Fatalf("获取插件统计失败: %v", err)
 	}
@@ -536,33 +551,34 @@ func TestPluginServiceWithAdapter(t *testing.T) {
 	}
 
 	// 日志：没有日志文件时返回空列表，不再编造示例日志
-	dir := t.TempDir()
-	wd, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(wd)
-	logs, total, err := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10})
+	t.Chdir(t.TempDir())
+	logs, total, err := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10})
 	if err != nil || total != 0 || len(logs) != 0 {
 		t.Fatalf("没有日志文件时应返回空列表: %v %d %+v", err, total, logs)
 	}
-	os.MkdirAll("logs", 0o755)
+	if err := os.Mkdir("logs", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	lines := []string{
 		`{"level":"info","time":"2026-11-24T10:00:00+08:00","message":"mock1 启动","plugin":"mock1"}`,
 		`{"level":"error","time":"2026-11-24T10:01:00+08:00","message":"mock1 连接失败"}`,
 		`2026-11-24 10:02:00 [WARN] mock1 plain text line`,
 		``,
 	}
-	os.WriteFile("logs/mock.log", []byte(strings.Join(lines, "\n")), 0o644)
-	logs, total, err = svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10})
+	if err := os.WriteFile("logs/mock1.log", []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs, total, err = svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10})
 	if err != nil || total == 0 {
 		t.Fatalf("应读取日志文件: %v %d", err, total)
 	}
-	errorsOnly, _, _ := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 1, PageSize: 10, Level: "error"})
+	errorsOnly, _, _ := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 1, PageSize: 10, Level: "error"})
 	for _, l := range errorsOnly {
 		if l.Level != "error" {
 			t.Fatalf("按级别过滤失败: %+v", l)
 		}
 	}
-	if page, total2, _ := svc.GetPluginLogs("mock", &models.PluginLogRequest{Page: 100, PageSize: 10}); len(page) != 0 || total2 != total {
+	if page, total2, _ := svc.GetPluginLogs("mock1", &models.PluginLogRequest{Page: 100, PageSize: 10}); len(page) != 0 || total2 != total {
 		t.Fatal("越界分页应返回空")
 	}
 

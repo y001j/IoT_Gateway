@@ -4528,7 +4528,7 @@ func mergeFlatParameters(config, parameters map[string]interface{}, reserved map
 }
 
 // compositeFieldValue 按路径（value.x、value.elements[0]）从复合值中取值。
-// 复合值可能是 map（经过 JSON 传输或 composite_mock 产生）或类型化结构体。
+// 复合值可能是 map（经过 JSON 传输）或类型化结构体。
 func compositeFieldValue(value interface{}, path string) (interface{}, bool) {
 	path = strings.TrimPrefix(path, "value.")
 	current := value

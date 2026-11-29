@@ -2,20 +2,32 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
+	_ "github.com/y001j/iot-gateway/internal/northbound/console"
 	"github.com/y001j/iot-gateway/internal/plugin"
+	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
 	"github.com/y001j/iot-gateway/internal/web/models"
 	"github.com/y001j/iot-gateway/internal/web/services"
 	"github.com/y001j/iot-gateway/internal/web/utils"
 )
 
 func newTestRouter(t *testing.T, origins []string) (*gin.Engine, *services.Services) {
+	t.Helper()
+	return newTestRouterWithPlugins(t, origins, plugin.NewManager(t.TempDir(), nil, viper.New()))
+}
+
+func newTestRouterWithPlugins(t *testing.T, origins []string, manager plugin.PluginManager) (*gin.Engine, *services.Services) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	t.Setenv("IOT_GATEWAY_DATA_DIR", t.TempDir())
@@ -25,7 +37,7 @@ func newTestRouter(t *testing.T, origins []string) (*gin.Engine, *services.Servi
 			JWTSecret: "routes-test-secret-0123456789", TokenDuration: time.Hour,
 			PasswordMinLength: 6, BcryptCost: 4,
 		},
-		PluginManager: plugin.NewManager(t.TempDir(), nil, viper.New()),
+		PluginManager: manager,
 	})
 	if err != nil {
 		t.Fatalf("创建服务失败: %v", err)
@@ -168,5 +180,102 @@ func TestLoginAndCORS(t *testing.T) {
 	}
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("非白名单来源不应返回 CORS 头")
+	}
+}
+
+func TestPluginInstanceCreateRoutes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	const original = "# 保留注释\ngateway:\n  name: regression\nsouthbound:\n  adapters: []\nnorthbound:\n  sinks: # 尚未配置\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := viper.New()
+	v.SetConfigFile(path)
+	if err := v.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugin.NewManager(filepath.Join(dir, "plugins"), nil, v)
+	if err := pm.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := pm.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pm.Stop(context.Background()) }()
+	r, svc := newTestRouterWithPlugins(t, nil, pm)
+	admin := tokenFor(t, svc, "admin")
+	operator := tokenFor(t, svc, "operator")
+	request := func(method, path, token, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: 状态码 %d，预期 %d: %s", method, path, w.Code, want, w.Body)
+		}
+		return w
+	}
+
+	const pluginsPath = "/api/v1/plugins"
+	const catalogPath = "/api/v1/plugin-types"
+	const modbusRequest = `{"kind":"adapter","type":"modbus","name":"plc_lab","settings":{"config":{"protocol":"tcp","host":"127.0.0.1","port":1503,"slaves":[{"slave_id":1,"device_id":"plc_lab","registers":[{"address":0,"type":"holding_register","data_type":"uint16","key":"temperature"}]}]}}}`
+	const sinkRequest = `{"kind":"sink","type":"console","name":"console_lab","settings":{}}`
+	const legacyRequest = `{"kind":"sink","type":"nats_subscriber","name":"legacy_lab","settings":{}}`
+	request(http.MethodGet, catalogPath, operator, "", http.StatusForbidden)
+	catalog := request(http.MethodGet, catalogPath, admin, "", http.StatusOK)
+	if !strings.Contains(catalog.Body.String(), `"modbus"`) || !strings.Contains(catalog.Body.String(), `"console"`) {
+		t.Fatalf("插件目录缺少已注册类型: %s", catalog.Body)
+	}
+	if strings.Contains(catalog.Body.String(), `"nats_subscriber"`) {
+		t.Fatalf("新增实例目录仍包含旧订阅器: %s", catalog.Body)
+	}
+	request(http.MethodPost, pluginsPath, admin, legacyRequest, http.StatusBadRequest)
+	request(http.MethodPost, pluginsPath, "", modbusRequest, http.StatusUnauthorized)
+	request(http.MethodPost, pluginsPath, operator, modbusRequest, http.StatusForbidden)
+	request(http.MethodPost, pluginsPath, admin, `{"kind":"adapter","type":"modbus","name":"broken","settings":{"config":{"protocol":"unknown"}}}`, http.StatusBadRequest)
+	unchanged, err := os.ReadFile(path)
+	if err != nil || string(unchanged) != original {
+		t.Fatalf("拒绝的请求修改了配置文件: %s (%v)", unchanged, err)
+	}
+
+	w := request(http.MethodPost, pluginsPath, admin, modbusRequest, http.StatusCreated)
+	var created struct {
+		Data models.Plugin `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.Data.Name != "plc_lab" ||
+		created.Data.PluginType != "modbus" || created.Data.Status != "stopped" || created.Data.Enabled {
+		t.Fatalf("新实例内容有误: %+v (%v)", created.Data, err)
+	}
+	request(http.MethodPost, pluginsPath, admin, `{"kind":"sink","type":"console","name":"plc_lab","settings":{}}`, http.StatusConflict)
+	request(http.MethodPost, pluginsPath, admin, sinkRequest, http.StatusCreated)
+	list := request(http.MethodGet, pluginsPath+"?page=1&page_size=10", operator, "", http.StatusOK)
+	if !strings.Contains(list.Body.String(), `"plc_lab"`) || !strings.Contains(list.Body.String(), `"console_lab"`) {
+		t.Fatalf("新实例未出现在列表: %s", list.Body)
+	}
+	request(http.MethodPost, pluginsPath+"/console_lab/start", operator, "", http.StatusOK)
+
+	// 从文件重新加载，验证启停与配置持久化各自独立。
+	next := viper.New()
+	next.SetConfigFile(path)
+	if err := next.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := plugin.NewManager(filepath.Join(dir, "plugins"), nil, next)
+	if cfg, ok := reloaded.InstanceConfig("plc_lab"); !ok || cfg["type"] != "modbus" || cfg["enabled"] != false {
+		t.Fatalf("Modbus 配置未正确保存: %v", cfg)
+	}
+	if cfg, ok := reloaded.InstanceConfig("console_lab"); !ok || cfg["type"] != "console" || cfg["enabled"] != false {
+		t.Fatalf("连接器配置未正确保存: %v", cfg)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(saved), "# 保留注释") || !strings.Contains(string(saved), "# 尚未配置") {
+		t.Fatalf("保存时丢失原配置注释: %s (%v)", saved, err)
 	}
 }

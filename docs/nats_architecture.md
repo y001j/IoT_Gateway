@@ -82,7 +82,7 @@ northbound:
 - 订阅到的数据有独立的分发队列（统计中显示为 `<名称> (订阅)`），与原始数据的队列互不影响；多个来源对同一连接器的写入串行执行。
 - `buffer` 只对原始数据生效：规则结果不在 `IOT_RAW` 流中，断网期间不会补发。
 - 配置无效时（例如订阅 `iot.data.d1.>`）跳过该连接器并记录错误。
-- 以前的 `nats_subscriber` + `target_sinks` 写法仍然可用。
+- [连接器直接订阅示例](../configs/examples/sink_subscriptions.yaml)包括原始数据筛选、规则结果和告警。已有的 `nats_subscriber` + `target_sinks` 配置仍可加载。
 
 ## 4. 内嵌 MQTT
 

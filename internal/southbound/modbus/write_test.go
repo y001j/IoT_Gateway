@@ -208,3 +208,40 @@ func TestWriteConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+type readbackClient struct {
+	*fakeClient
+	raw []byte
+	err error
+}
+
+func (c *readbackClient) ReadHoldingRegisters(uint16, uint16) ([]byte, error) {
+	return c.raw, c.err
+}
+
+func TestWritePointVerifiedDistinguishesReadbackOutcomes(t *testing.T) {
+	a, fc := newWriteAdapter(t, `[{"address":2,"type":"holding_register","key":"sp","writable":true}]`)
+	ctx := context.Background()
+	for _, test := range []struct {
+		name, want string
+		raw        []byte
+		err        error
+	}{
+		{name: "match", want: southbound.WriteVerified, raw: []byte{0, 12}},
+		{name: "mismatch", want: southbound.WriteMismatch, raw: []byte{0, 13}},
+		{name: "read timeout after acknowledgment", want: southbound.WriteAcknowledged, err: errors.New("i/o timeout")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a.client = &readbackClient{fakeClient: fc, raw: test.raw, err: test.err}
+			r, err := a.WritePointVerified(ctx, "plc", "sp", 12)
+			if err != nil || r.Status != test.want || (r.ReadAt == nil) != (test.err != nil) {
+				t.Fatalf("write result: %+v, %v", r, err)
+			}
+		})
+	}
+	fc.failWith = errors.New("i/o timeout")
+	r, err := a.WritePointVerified(ctx, "plc", "sp", 12)
+	if err == nil || r.Status != southbound.WriteUnknown {
+		t.Fatalf("a missing write response must remain uncertain: %+v, %v", r, err)
+	}
+}

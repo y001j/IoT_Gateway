@@ -46,10 +46,10 @@ type RuleEngineConfig struct {
 
 // RuleOutputHeader 规则引擎发布的数据（转发、聚合结果等）携带的消息头。
 // 规则引擎订阅数据流时会忽略带有该消息头的消息，防止规则输出被再次处理形成环路。
-const RuleOutputHeader = "Iot-Origin"
+const RuleOutputHeader = model.RuleOutputHeader
 
 // RuleOutputHeaderValue RuleOutputHeader 的取值
-const RuleOutputHeaderValue = "rule-engine"
+const RuleOutputHeaderValue = model.RuleOutputHeaderValue
 
 // PublishRuleOutput 发布规则输出消息（带环路保护消息头）
 func PublishRuleOutput(nc *nats.Conn, subject string, data []byte) error {

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/utils"
 )
 
@@ -65,6 +67,11 @@ func (rt *Runtime) HealthStatus() HealthReport {
 	}
 
 	if rt.PluginMgr != nil {
+		if rt.V != nil && rt.V.GetBool("gateway.require_pipeline_heartbeat") && !rt.PluginMgr.PipelineAlive() {
+			set("pipeline", 2, "采集管道心跳超时")
+		} else if rt.PluginMgr.PipelineAlive() {
+			set("pipeline", 0, "")
+		}
 		// 按配置的实例统计；没有被配置使用的插件类型不影响健康状态
 		var total, running int
 		var stopped []string
@@ -111,6 +118,10 @@ func (rt *Runtime) HealthStatus() HealthReport {
 		}
 	}
 
+	if rt.V != nil && rt.V.GetBool("storage.required") && rt.Store == nil {
+		set("storage", 2, "本地暂存不可用")
+	}
+
 	for _, svc := range rt.Svcs {
 		if rs, ok := svc.(*rules.RuleEngineService); ok {
 			if d := rs.GetDroppedPoints(); d > 0 {
@@ -123,6 +134,24 @@ func (rt *Runtime) HealthStatus() HealthReport {
 
 	report.Status = []string{"healthy", "degraded", "unhealthy"}[worst]
 	return report
+}
+
+func (rt *Runtime) readinessTelemetry() bool {
+	for _, probe := range rt.readinessProbes {
+		if rt.PluginMgr == nil {
+			return false
+		}
+		adapter, ok := rt.PluginMgr.GetAdapter(probe.Adapter)
+		if !ok {
+			return false
+		}
+		raw, err := plugin.ReadInstanceMetrics(adapter)
+		stats, ok := raw.(southbound.AdapterMetrics)
+		if err != nil || !ok || stats.LastDataPointTime.IsZero() || time.Since(stats.LastDataPointTime) > probe.MaxAge {
+			return false
+		}
+	}
+	return true
 }
 
 // gatewayCORS 为 8080 端口的接口设置跨域头。
@@ -200,6 +229,23 @@ func (rt *Runtime) GatewayHTTPHandler(gatewayPort string) http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		_ = json.NewEncoder(w).Encode(report)
+	})
+
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		ready := rt.HealthStatus().Status != "unhealthy" && rt.readinessTelemetry()
+		if ready && rt.V != nil && rt.V.GetBool("gateway.require_adapter_readiness") && rt.PluginMgr != nil {
+			for _, instance := range rt.PluginMgr.InstanceStatuses() {
+				if instance.Kind == "adapter" && instance.Enabled && !instance.Running {
+					ready = false
+					break
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !ready {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"ready": ready, "version": BuildVersion})
 	})
 
 	// 本地暂存状态：持久化流占用和各缓冲连接器的积压/丢失情况
