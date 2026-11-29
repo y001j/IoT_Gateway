@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,30 +77,74 @@ type DeviceStore struct {
 	controlSuspendedUntil time.Time
 }
 
+const deviceDBName = "devices.db"
+const controlSuspensionName = "control-suspended-until"
+
+// regularStoreEntry 拒绝 SQLite 及暂停标记上的符号链接和特殊文件。
+func regularStoreEntry(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("设备数据文件 %s 必须是普通文件", name)
+	}
+	return nil
+}
+
+func readControlSuspension(root *os.Root) (time.Time, error) {
+	if err := regularStoreEntry(root, controlSuspensionName); err != nil {
+		return time.Time{}, err
+	}
+	marker, err := root.Open(controlSuspensionName)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer marker.Close()
+	raw, err := io.ReadAll(io.LimitReader(marker, 65))
+	if err != nil {
+		return time.Time{}, err
+	}
+	until, parseErr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if parseErr != nil || until < 0 || len(raw) > 64 {
+		return time.Time{}, errors.New("控制暂停标记无效")
+	}
+	return time.Unix(until, 0), nil
+}
+
 func OpenDeviceStore(dir string) (*DeviceStore, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	var suspendedUntil time.Time
-	raw, err := os.ReadFile(filepath.Join(dir, "control-suspended-until"))
-	if err == nil {
-		until, parseErr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-		if parseErr != nil || until < 0 {
-			return nil, errors.New("控制暂停标记无效")
-		}
-		suspendedUntil = time.Unix(until, 0)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "devices.db")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	defer root.Close()
+	suspendedUntil, err := readControlSuspension(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{deviceDBName, deviceDBName + "-journal", deviceDBName + "-wal", deviceDBName + "-shm"} {
+		if err := regularStoreEntry(root, name); err != nil {
+			return nil, err
+		}
+	}
+	f, err := root.OpenFile(deviceDBName, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	// SQLite 需要路径以便打开同目录的日志文件。数据目录由服务启动配置指定。
+	db, err := sql.Open("sqlite", filepath.Join(dir, deviceDBName))
 	if err != nil {
 		return nil, err
 	}
