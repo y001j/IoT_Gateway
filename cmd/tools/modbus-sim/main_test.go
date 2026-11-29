@@ -92,9 +92,19 @@ func TestRepoModbusDemoWithSimulator(t *testing.T) {
 	if len(a.WritablePoints()) != 4 {
 		t.Fatalf("可写数据点: %+v", a.WritablePoints())
 	}
-	for k, val := range map[string]interface{}{"setpoint": 15.5, "pump_on": false, "remote_mode": true, "frequency": 38.5} {
-		if err := a.WritePoint(ctx, "chiller_1", k, val); err != nil {
-			t.Fatalf("写入 %s: %v", k, err)
+	// 先写水泵线圈，再写保持寄存器，让随后的寄存器刷新读到更新后的运行状态位。
+	writes := []struct {
+		key   string
+		value interface{}
+	}{
+		{"pump_on", false},
+		{"setpoint", 15.5},
+		{"remote_mode", true},
+		{"frequency", 38.5},
+	}
+	for _, write := range writes {
+		if err := a.WritePoint(ctx, "chiller_1", write.key, write.value); err != nil {
+			t.Fatalf("写入 %s: %v", write.key, err)
 		}
 	}
 	// 写入后适配器立即重新采集，不用等 2s 的采集周期
