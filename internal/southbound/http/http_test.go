@@ -362,3 +362,31 @@ func TestHTTPDeviceTimestamp(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPConnectionError(t *testing.T) {
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "boom", http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"v":1}`)
+	}))
+	a := initAdapter(t, map[string]interface{}{"name": "h", "type": "http", "url": srv.URL,
+		"data_points": []map[string]interface{}{{"key": "v", "path": "v", "type": "int"}}})
+	ch := make(chan model.Point, 10)
+	check := func(step string, wantErr bool) {
+		t.Helper()
+		a.pollEndpoint(context.Background(), a.endpoints[0], ch)
+		if err := a.ConnectionError(); (err != nil) != wantErr {
+			t.Fatalf("%s: ConnectionError=%v", step, err)
+		}
+	}
+	check("正常", false)
+	fail.Store(true)
+	check("错误状态码", true)
+	fail.Store(false)
+	check("恢复", false)
+	srv.Close()
+	check("无法连接", true)
+}

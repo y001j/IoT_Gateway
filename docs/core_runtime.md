@@ -45,7 +45,7 @@ type Service interface {
 
 | 路径 | 说明 |
 |---|---|
-| `/health` | 汇总各组件的真实状态：NATS、插件实例、规则引擎、MQTT、本地暂存等；unhealthy 时返回 503 |
+| `/health` | 汇总各组件的真实状态：NATS、插件实例、规则引擎、MQTT、本地暂存等；有适配器未运行或连不上数据源时为 degraded（HTTP 200），unhealthy 时返回 503 |
 | `/metrics` | JSON 指标；`?format=text` 输出 Prometheus 文本格式 |
 | `/info` | 网关名称、版本、端口 |
 | `/storage` | 本地暂存和缓冲连接器的状态 |
@@ -83,3 +83,17 @@ internal/core/
 
 - 32 位 ARM 上被 `sync/atomic` 访问的 64 位字段要对齐，见 [ARM 部署](arm_deployment.md#4-32-位-arm-的原子操作对齐)。
 - 协程里读取 stop 通道时先捕获到局部变量，`Stop` 必须可以重复调用。
+
+## 适配器连接状态
+
+`/health` 的 `plugins` 组件在适配器连不上数据源时为 degraded，消息中列出实例名（详情见日志）。适配器实现 `southbound.ConnectionChecker` 后参与统计：
+
+| 适配器 | 视为连接异常 |
+|---|---|
+| `opcua` | 连接或读取失败，直到重新建立采集。个别节点错误不算 |
+| `modbus` | 连接失败或断开，或有从站被判定离线（连续无响应）。异常码不算 |
+| `mqtt_sub` | 与 broker 的连接断开，或重连后订阅失败 |
+| `http` | 最近一次请求失败或返回非 2xx。解析错误不算 |
+| 外部 sidecar | 与 sidecar 进程的连接断开（不代表 sidecar 与设备的连接） |
+
+长时间没有数据不算异常。监控探针如果只看 HTTP 状态码，degraded 仍是 200，需要读取响应中的 `status`。

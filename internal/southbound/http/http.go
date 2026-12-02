@@ -27,6 +27,7 @@ func init() {
 // HTTPAdapter 是一个HTTP适配器，用于从HTTP API获取数据
 type HTTPAdapter struct {
 	*southbound.BaseAdapter
+	southbound.ConnectionState
 	client    *http.Client
 	endpoints []Endpoint
 	deviceID  string
@@ -233,6 +234,7 @@ func (a *HTTPAdapter) Start(ctx context.Context, ch chan<- model.Point) error {
 		return nil
 	}
 	a.running = true
+	a.SetConnectionError(nil)
 	a.stopCh = make(chan struct{})
 	stopCh := a.stopCh
 	if a.BaseAdapter != nil {
@@ -285,6 +287,7 @@ func (a *HTTPAdapter) pollEndpoint(ctx context.Context, endpoint Endpoint, ch ch
 	resp, err := a.client.Do(req)
 	if err != nil {
 		a.SetLastError(err)
+		a.SetConnectionError(err)
 		log.Error().Err(err).Str("name", a.Name()).Str("url", endpoint.URL).Msg("HTTP请求失败")
 		return
 	}
@@ -292,15 +295,19 @@ func (a *HTTPAdapter) pollEndpoint(ctx context.Context, endpoint Endpoint, ch ch
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		a.SetConnectionError(fmt.Errorf("HTTP状态码 %d", resp.StatusCode))
 		log.Error().Str("name", a.Name()).Str("url", endpoint.URL).Int("status", resp.StatusCode).Msg("HTTP请求返回非成功状态码")
 		return
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		a.SetConnectionError(err)
 		log.Error().Err(err).Str("name", a.Name()).Str("url", endpoint.URL).Msg("读取HTTP响应失败")
 		return
 	}
+
+	a.SetConnectionError(nil)
 
 	var data map[string]interface{}
 	if err := json.Unmarshal(body, &data); err != nil {

@@ -657,6 +657,9 @@ func TestSlaveFaultIsolation(t *testing.T) {
 	if h.Status != "degraded" {
 		t.Fatalf("部分从站离线应为 degraded: %+v", h)
 	}
+	if a.ConnectionError() == nil {
+		t.Fatalf("有从站离线时应报告连接异常")
+	}
 	a.pollGroups(ch, a.groups, now.Add(50*time.Millisecond))
 	if fc.slaveRequests[1] != 3 {
 		t.Fatalf("暂停期间不应再请求离线从站")
@@ -680,6 +683,9 @@ func TestSlaveFaultIsolation(t *testing.T) {
 	if h, _ := a.Health(); h.Status != "healthy" {
 		t.Fatalf("全部恢复后应为 healthy: %+v", h)
 	}
+	if err := a.ConnectionError(); err != nil {
+		t.Fatalf("恢复后应清除连接异常: %v", err)
+	}
 
 	// 异常码说明从站在线：不计入失败
 	fc.slaveFail[2] = &modbus.ModbusError{FunctionCode: 3, ExceptionCode: modbus.ExceptionCodeIllegalDataAddress}
@@ -688,6 +694,9 @@ func TestSlaveFaultIsolation(t *testing.T) {
 	}
 	if a.slaves[2].offline || a.slaves[2].fails != 0 {
 		t.Fatalf("异常响应不应让从站离线: %+v", a.slaves[2])
+	}
+	if err := a.ConnectionError(); err != nil {
+		t.Fatalf("异常码不算连接异常: %v", err)
 	}
 }
 

@@ -32,7 +32,7 @@ type HealthReport struct {
 //
 //   - NATS 未连接：unhealthy（HTTP 503）
 //   - 运行时尚未启动完成：unhealthy
-//   - 有适配器/连接器未运行、出现 slow consumer 丢消息：degraded（HTTP 200）
+//   - 有适配器/连接器未运行、适配器连不上数据源、出现 slow consumer 丢消息：degraded（HTTP 200）
 func (rt *Runtime) HealthStatus() HealthReport {
 	report := HealthReport{
 		Status:     "healthy",
@@ -86,8 +86,17 @@ func (rt *Runtime) HealthStatus() HealthReport {
 				stopped = append(stopped, inst.Name)
 			}
 		}
+		// /health 不需要登录，只列实例名；错误详情（可能含内网地址）在日志里
+		disconnected := rt.PluginMgr.DisconnectedAdapters()
+		var problems []string
 		if total > 0 && running < total {
-			set("plugins", 1, fmt.Sprintf("%d/%d 个插件在运行，未运行: %v", running, total, stopped))
+			problems = append(problems, fmt.Sprintf("未运行: %v", stopped))
+		}
+		if len(disconnected) > 0 {
+			problems = append(problems, fmt.Sprintf("连接异常: %v", disconnected))
+		}
+		if len(problems) > 0 {
+			set("plugins", 1, fmt.Sprintf("%d/%d 个插件在运行，%s", running, total, strings.Join(problems, "，")))
 		} else {
 			set("plugins", 0, fmt.Sprintf("%d 个插件在运行", running))
 		}

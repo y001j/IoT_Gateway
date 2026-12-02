@@ -111,6 +111,9 @@ func TestSubscribeAndReconnect(t *testing.T) {
 	if h, _ := a.Health(); h.Status != "degraded" {
 		t.Fatalf("有不存在的节点时应为 degraded: %+v", h)
 	}
+	if err := a.ConnectionError(); err != nil {
+		t.Fatalf("节点错误不算连接异常: %v", err)
+	}
 
 	// 服务器重启后自动重连
 	if err := srv.srv.Close(); err != nil {
@@ -123,8 +126,14 @@ func TestSubscribeAndReconnect(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if a.ConnectionError() == nil {
+		t.Fatal("断线时应报告连接异常")
+	}
 	startServer(t, port, 42)
 	waitPoint(t, ch, valueIs("temperature", 42.0))
+	if err := a.ConnectionError(); err != nil {
+		t.Fatalf("重连后应清除连接异常: %v", err)
+	}
 
 	if err := a.Stop(); err != nil {
 		t.Fatal(err)

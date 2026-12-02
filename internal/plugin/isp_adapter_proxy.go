@@ -24,6 +24,14 @@ type ISPAdapterProxy struct {
 	outputCh   chan<- model.Point // 保存输出通道用于重连
 }
 
+// ConnectionError 实现 southbound.ConnectionChecker：与 sidecar 进程的连接
+func (p *ISPAdapterProxy) ConnectionError() error {
+	if !p.client.IsConnected() {
+		return fmt.Errorf("与 sidecar 的连接已断开")
+	}
+	return nil
+}
+
 // NewISPAdapterProxy 创建ISP适配器代理
 func NewISPAdapterProxy(name string, address string) (*ISPAdapterProxy, error) {
 	client := NewISPClient(address)
