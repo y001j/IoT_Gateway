@@ -245,6 +245,9 @@ func (s *RedisSink) storeAsJSON(ctx context.Context, c redis.Cmdable, key string
 		"timestamp": northbound.PointTime(point).UnixMilli(),
 		"tags":      safeTags,
 	}
+	if point.Quality != 0 {
+		data["quality"] = point.Quality
+	}
 
 	// 序列化为JSON
 	jsonData, err := json.Marshal(data)
@@ -277,6 +280,8 @@ func (s *RedisSink) storeAsHash(ctx context.Context, c redis.Cmdable, key string
 	// 添加设备ID和键
 	hash["device_id"] = point.DeviceID
 	hash["key"] = point.Key
+	// 哈希会被覆盖写入，质量恢复时要写回 0，否则旧的异常标记一直留着
+	hash["quality"] = point.Quality
 
 	// 添加指定的标签字段
 	if len(fields) > 0 {

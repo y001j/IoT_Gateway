@@ -78,6 +78,7 @@ type WebSocketMessage struct {
 	Value     interface{}            `json:"value"`
 	Type      string                 `json:"type"`
 	Timestamp int64                  `json:"timestamp"`
+	Quality   int                    `json:"quality,omitempty"` // 非 0 表示数据异常
 	Tags      map[string]string      `json:"tags,omitempty"`
 	Meta      map[string]interface{} `json:"meta,omitempty"`
 }
@@ -344,6 +345,7 @@ func (s *WebSocketSink) Publish(batch []model.Point) error {
 				Value:     s.convertValue(point, config),
 				Type:      string(point.Type),
 				Timestamp: point.Timestamp.UnixNano() / 1e6, // 转换为毫秒
+				Quality:   point.Quality,
 				Tags:      safeTags,
 			}
 

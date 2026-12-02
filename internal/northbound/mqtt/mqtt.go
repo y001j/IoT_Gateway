@@ -285,14 +285,18 @@ func (s *MQTTSink) connectTimeout() time.Duration {
 // buildMessage 构建 MQTT 主题和消息体
 func (s *MQTTSink) buildMessage(point model.Point) (string, []byte, error) {
 	topic := fmt.Sprintf(s.topicTpl, point.DeviceID, point.Key)
-	payload, err := json.Marshal(map[string]interface{}{
+	message := map[string]interface{}{
 		"device_id": point.DeviceID,
 		"key":       point.Key,
 		"value":     northbound.NormalizeValueOrZero(point),
 		"type":      point.Type,
 		"timestamp": point.Timestamp,
 		"tags":      point.GetTagsCopy(),
-	})
+	}
+	if point.Quality != 0 { // 只在异常时带质量码，正常数据格式不变
+		message["quality"] = point.Quality
+	}
+	payload, err := json.Marshal(message)
 	return topic, payload, err
 }
 

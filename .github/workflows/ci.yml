@@ -73,6 +73,8 @@ jobs:
         REDIS_URL: redis://localhost:6379
 
     - name: Upload coverage to Codecov
+      # 第三方上传的网络错误不应让整个任务失败（会连带跳过镜像构建）
+      continue-on-error: true
       uses: codecov/codecov-action@v3
       with:
         file: ./coverage.out
