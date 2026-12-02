@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -333,6 +334,31 @@ func TestCompositeExtractionErrors(t *testing.T) {
 		v, _, err := a.extractColorData(data, col("c", "c", "c", al))
 		if err != nil || v.(*model.ColorData).A != 255 {
 			t.Errorf("alpha=%q: %v %v", al, v, err)
+		}
+	}
+}
+
+func TestHTTPDeviceTimestamp(t *testing.T) {
+	want := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"ts":%d,"v":1}`, want.UnixMilli())
+	}))
+	t.Cleanup(srv.Close)
+	a := initAdapter(t, map[string]interface{}{"name": "h", "type": "http", "url": srv.URL, "data_points": []map[string]interface{}{
+		{"key": "device", "path": "v", "type": "int", "timestamp_path": "ts"},
+		{"key": "fallback", "path": "v", "type": "int", "timestamp_path": "none"},
+		{"key": "gateway", "path": "v", "type": "int"},
+	}})
+	ch := make(chan model.Point, 3)
+	before := time.Now()
+	a.pollEndpoint(context.Background(), a.endpoints[0], ch)
+	got := collect(ch, 3, time.Second)
+	if !got["device"].Timestamp.Equal(want) {
+		t.Errorf("应使用设备时间 %v，得到 %v", want, got["device"].Timestamp)
+	}
+	for _, key := range []string{"fallback", "gateway"} {
+		if got[key].Timestamp.Before(before) {
+			t.Errorf("%s 应使用网关时间，得到 %v", key, got[key].Timestamp)
 		}
 	}
 }

@@ -66,3 +66,43 @@ func TestMQTTSubConfigValidation(t *testing.T) {
 		t.Fatalf("缺少 broker 时应报错")
 	}
 }
+
+func TestMQTTSubDeviceTimestamp(t *testing.T) {
+	nc, broker := testutil.StartNATSWithMQTT(t)
+	a := &MQTTSubAdapter{}
+	cfg := fmt.Sprintf(`{"name":"sub","type":"mqtt_sub","broker":%q,"client_id":"sub-ts","topics":[
+		{"topic":"ts/a","key":"device","type":"float","path":"v","timestamp_path":"meta.ts","timestamp_format":"unix_ms","qos":1},
+		{"topic":"ts/b","key":"fallback","type":"float","path":"v","timestamp_path":"meta.ts"}]}`, broker)
+	if err := a.Init(json.RawMessage(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan model.Point, 2)
+	if err := a.Start(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Stop() })
+	time.Sleep(300 * time.Millisecond) // 等待订阅生效
+
+	want := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	before := time.Now()
+	_ = nc.Publish("ts.a", []byte(fmt.Sprintf(`{"v":1,"meta":{"ts":%d}}`, want.UnixMilli())))
+	_ = nc.Publish("ts.b", []byte(`{"v":2}`))
+	_ = nc.Flush()
+
+	got := map[string]model.Point{}
+	deadline := time.After(5 * time.Second)
+	for len(got) < 2 {
+		select {
+		case p := <-ch:
+			got[p.Key] = p
+		case <-deadline:
+			t.Fatalf("超时，已收到: %+v", got)
+		}
+	}
+	if !got["device"].Timestamp.Equal(want) {
+		t.Errorf("应使用设备时间 %v，得到 %v", want, got["device"].Timestamp)
+	}
+	if got["fallback"].Timestamp.Before(before) {
+		t.Errorf("缺少时间字段应使用网关时间，得到 %v", got["fallback"].Timestamp)
+	}
+}

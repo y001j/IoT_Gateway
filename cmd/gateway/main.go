@@ -25,6 +25,7 @@ import (
 	_ "github.com/y001j/iot-gateway/internal/southbound/http"
 	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
 	_ "github.com/y001j/iot-gateway/internal/southbound/mqtt_sub"
+	_ "github.com/y001j/iot-gateway/internal/southbound/opcua"
 )
 
 func main() {

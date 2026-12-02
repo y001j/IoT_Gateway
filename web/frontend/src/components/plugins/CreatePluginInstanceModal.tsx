@@ -31,6 +31,14 @@ const adapterTemplates: Record<string, Record<string, unknown>> = {
       }],
     },
   },
+  opcua: {
+    config: {
+      endpoint: 'opc.tcp://127.0.0.1:4840',
+      mode: 'subscribe',
+      interval: '1s',
+      nodes: [{ node_id: 'ns=2;s=Temperature', device_id: 'opcua_device_01', key: 'temperature' }],
+    },
+  },
   mqtt_sub: {
     config: {
       broker: 'tcp://127.0.0.1:1883',
