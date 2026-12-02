@@ -37,6 +37,8 @@ const (
 	chunkSize  = 500
 	minBackoff = time.Second
 	maxBackoff = 30 * time.Second
+	// 账号或密码被拒绝后的重试间隔：频繁重试可能让服务器锁定账号
+	authRetryInterval = 5 * time.Minute
 )
 
 // 数据点质量码：0 为正常
@@ -67,6 +69,8 @@ type Adapter struct {
 	timeout  time.Duration
 	probe    time.Duration
 
+	authBackoff time.Duration
+
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -75,7 +79,13 @@ type Adapter struct {
 	health   southbound.HealthStatus
 
 	// 以下字段只在运行协程中访问
-	badNodes map[int]string
+	badNodes   map[int]string
+	lastValues map[int]lastValue // 每个节点最近一次可用的值，节点变坏时随质量码补发
+}
+
+type lastValue struct {
+	value    interface{}
+	dataType model.DataType
 }
 
 // Init 解析并校验配置，不连接服务器
@@ -156,6 +166,7 @@ func (a *Adapter) Init(raw json.RawMessage) error {
 		a.timeout = 5 * time.Second
 	}
 	a.probe = 5 * time.Second
+	a.authBackoff = authRetryInterval
 	a.setHealth("healthy", "已初始化")
 
 	if c.Username != "" && c.SecurityMode == "None" {
@@ -201,6 +212,7 @@ func (a *Adapter) Start(ctx context.Context, ch chan<- model.Point) error {
 	done := make(chan struct{})
 	a.cancel, a.done = cancel, done
 	a.SetConnectionError(nil)
+	a.lastValues = map[int]lastValue{}
 	a.setHealth("degraded", "正在连接")
 	a.SetRunning(true)
 	go func() {
@@ -237,14 +249,27 @@ func (a *Adapter) run(ctx context.Context, ch chan<- model.Point) {
 		a.SetLastError(err)
 		a.SetConnectionError(err)
 		a.setHealth("unhealthy", err.Error())
-		log.Warn().Err(err).Str("name", a.Name()).Dur("retry_in", backoff).Msg("OPC UA连接中断，稍后重连")
+		delay := backoff
+		if isAuthError(err) {
+			delay = a.authBackoff
+			log.Error().Err(err).Str("name", a.Name()).Dur("retry_in", delay).Msg("OPC UA身份认证被拒绝，请检查账号密码；放慢重试以免账号被锁定")
+		} else {
+			log.Warn().Err(err).Str("name", a.Name()).Dur("retry_in", delay).Msg("OPC UA连接中断，稍后重连")
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(delay):
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+// isAuthError 判断是否为身份认证失败。只看这几个状态码，证书和网络错误仍按正常退避重试
+func isAuthError(err error) bool {
+	return errors.Is(err, ua.StatusBadUserAccessDenied) ||
+		errors.Is(err, ua.StatusBadIdentityTokenInvalid) ||
+		errors.Is(err, ua.StatusBadIdentityTokenRejected)
 }
 
 // session 建立一次连接并采集，直到出错或停止。connected 表示是否连接成功过。
@@ -436,49 +461,79 @@ func (a *Adapter) updateHealth() {
 	a.setHealth("degraded", fmt.Sprintf("%d/%d 个节点异常", len(a.badNodes), len(a.nodes)))
 }
 
-// emit 把一个节点的值转换为数据点并发送。没有可用值时只记录节点异常。
+// emit 把一个节点的值转换为数据点并发送。
+// 节点给不出可用的值时，沿用最近一次的值并标记质量，否则下游只看得到旧的正常值。
 func (a *Adapter) emit(ch chan<- model.Point, i int, dv *ua.DataValue, received time.Time) {
-	n := a.nodes[i]
-	_, wasBad := a.badNodes[i]
+	var status ua.StatusCode
+	if dv != nil {
+		status = dv.Status
+	}
+
+	var value interface{}
+	var dataType model.DataType
+	var reason string
 	if dv == nil || dv.Value == nil || dv.Value.Value() == nil {
-		reason := "没有值"
-		if dv != nil && dv.Status != ua.StatusOK {
-			reason = dv.Status.Error()
+		reason = "没有值"
+		if status != ua.StatusOK {
+			reason = status.Error()
 		}
+	} else {
+		var err error
+		if value, dataType, err = convertValue(dv.Value.Value()); err != nil {
+			reason = err.Error()
+		}
+	}
+
+	// 状态码最高两位为严重级别：00 良好，01 不确定，10/11 错误
+	quality := qualityBad
+	switch uint32(status) >> 30 {
+	case 0:
+		quality = 0
+	case 1:
+		quality = qualityUncertain
+	}
+
+	if reason != "" {
 		a.nodeFailed(i, reason)
 		a.updateHealth()
-		return
-	}
-	value, dataType, err := convertValue(dv.Value.Value())
-	if err != nil {
-		a.nodeFailed(i, err.Error())
-		a.updateHealth()
+		last, ok := a.lastValues[i]
+		if !ok {
+			return // 从未取到过值，无法构造数据点
+		}
+		if quality == 0 {
+			quality = qualityBad
+		}
+		// 用网关时间：服务器给的时间可能仍是旧值的时间
+		point := a.newPoint(i, last.value, last.dataType, quality, status, received)
+		point.AddTag("stale_value", "true")
+		a.SafeSendDataPoint(ch, point, received)
 		return
 	}
 
-	point := model.NewPoint(n.key, n.deviceID, value, dataType)
-	point.Timestamp = a.pointTime(dv, received)
-	// 状态码最高两位为严重级别：00 良好，01 不确定，10/11 错误
-	switch uint32(dv.Status) >> 30 {
-	case 0:
-		if wasBad {
-			delete(a.badNodes, i)
-			a.updateHealth()
-		}
-	case 1:
-		point.Quality = qualityUncertain
-	default:
-		point.Quality = qualityBad
+	if quality != qualityBad {
+		a.lastValues[i] = lastValue{value: value, dataType: dataType}
 	}
+	if _, wasBad := a.badNodes[i]; wasBad && quality == 0 {
+		delete(a.badNodes, i)
+		a.updateHealth()
+	}
+	a.SafeSendDataPoint(ch, a.newPoint(i, value, dataType, quality, status, a.pointTime(dv, received)), received)
+}
+
+func (a *Adapter) newPoint(i int, value interface{}, dataType model.DataType, quality int, status ua.StatusCode, ts time.Time) model.Point {
+	n := a.nodes[i]
+	point := model.NewPoint(n.key, n.deviceID, value, dataType)
+	point.Timestamp = ts
+	point.Quality = quality
 	point.AddTag("source", "opcua")
 	point.AddTag("node_id", n.nodeID)
-	if dv.Status != ua.StatusOK {
-		point.AddTag("opcua_status", "0x"+strconv.FormatUint(uint64(dv.Status), 16))
+	if status != ua.StatusOK {
+		point.AddTag("opcua_status", "0x"+strconv.FormatUint(uint64(status), 16))
 	}
 	for k, v := range n.tags {
 		point.AddTag(k, v)
 	}
-	a.SafeSendDataPoint(ch, point, received)
+	return point
 }
 
 // pointTime 按配置选择时间戳；设备或服务器时间缺失、不可信时用网关时间

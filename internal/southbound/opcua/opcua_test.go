@@ -214,3 +214,46 @@ func TestConvertValue(t *testing.T) {
 		}
 	}
 }
+
+// 节点变坏且没有值时，应沿用最近的值补发异常数据点；恢复后回到正常质量
+func TestBadNodeEmitsStaleValue(t *testing.T) {
+	port := freePort(t)
+	srv := startServer(t, port, 21.5)
+	a := newAdapter(t, port, "")
+	ch := make(chan model.Point, 100)
+	if err := a.Start(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Stop() })
+	waitPoint(t, ch, valueIs("temperature", 21.5))
+
+	dv := &ua.DataValue{Status: ua.StatusBadSensorFailure, ServerTimestamp: time.Now()}
+	dv.UpdateMask()
+	before := time.Now()
+	if err := srv.temp.SetAttribute(ua.AttributeIDValue, dv); err != nil {
+		t.Fatal(err)
+	}
+	srv.srv.ChangeNotification(srv.temp.ID())
+	p := waitPoint(t, ch, func(p model.Point) bool { return p.Key == "temperature" && p.Quality != 0 })
+	if stale, _ := p.GetTag("stale_value"); p.Value != 21.5 || p.Quality != qualityBad || stale != "true" || p.Timestamp.Before(before) {
+		t.Fatalf("异常数据点错误: value=%v quality=%d tags=%v ts=%v", p.Value, p.Quality, p.GetTagsCopy(), p.Timestamp)
+	}
+
+	srv.set(t, 23, time.Now())
+	if p = waitPoint(t, ch, valueIs("temperature", 23.0)); p.Quality != 0 {
+		t.Fatalf("恢复后质量应为 0: %d", p.Quality)
+	}
+}
+
+func TestAuthErrorSlowsRetry(t *testing.T) {
+	for _, code := range []ua.StatusCode{ua.StatusBadUserAccessDenied, ua.StatusBadIdentityTokenRejected, ua.StatusBadIdentityTokenInvalid} {
+		if !isAuthError(fmt.Errorf("连接服务器失败: %w", code)) {
+			t.Errorf("%v 应视为认证失败", code)
+		}
+	}
+	for _, err := range []error{fmt.Errorf("connection refused"), fmt.Errorf("x: %w", ua.StatusBadCertificateUntrusted)} {
+		if isAuthError(err) {
+			t.Errorf("%v 不应视为认证失败", err)
+		}
+	}
+}

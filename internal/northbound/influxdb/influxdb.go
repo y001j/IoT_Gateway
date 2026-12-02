@@ -263,6 +263,9 @@ func buildInfluxPoint(point model.Point, pointsConfig map[string]PointConfig, de
 	}
 
 	p.AddTag("value_type", string(point.Type))
+	if point.Quality != 0 {
+		p.AddField("quality", point.Quality)
+	}
 	return p, org, bucket, nil
 }
 
