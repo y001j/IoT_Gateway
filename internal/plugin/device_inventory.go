@@ -298,7 +298,7 @@ func (m *Manager) deviceInventory(target *DeviceIdentity) []Device {
 		instances[inst.Name] = inst
 		simulated[inst.Name] = m.isSimulatedAdapter(inst.Name)
 		switch inst.Type {
-		case "modbus", "http", "mqtt_sub":
+		case "modbus", "http", "mqtt_sub", "opcua":
 			for _, p := range m.configuredPoints(inst.Name, inst.Type) {
 				put(DeviceIdentity{inst.Name, p.DeviceID}, DevicePoint{Key: p.Key, DataType: p.DataType,
 					Description: p.Description, Writable: p.Writable, interval: p.Interval})
@@ -321,7 +321,7 @@ func (m *Manager) deviceInventory(target *DeviceIdentity) []Device {
 			continue
 		}
 		p, configured := devices[entry.id.DeviceIdentity][entry.id.Key]
-		if !configured && (inst.Type == "modbus" || inst.Type == "http" || inst.Type == "mqtt_sub") {
+		if !configured && (inst.Type == "modbus" || inst.Type == "http" || inst.Type == "mqtt_sub" || inst.Type == "opcua") {
 			continue
 		}
 		p.Key = entry.id.Key

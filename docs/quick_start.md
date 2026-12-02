@@ -98,10 +98,36 @@ nats pub iot.data.sensor_1.temperature '{"device_id":"sensor_1","key":"temperatu
 | 类型 | 用途 | 说明 |
 |---|---|---|
 | `modbus` | Modbus TCP/RTU | [Modbus 适配器](modbus_adapter.md)；没有设备时可以使用下方的多协议模拟器，默认配置已有 `modbus_demo` 实例 |
+| `opcua` | OPC UA 服务器（只读） | [OPC UA 适配器](opcua_adapter.md) |
 | `mqtt_sub` | 订阅外部 MQTT broker | |
 | `http` | 轮询 HTTP 接口 | |
 
 设备也可以直接通过内嵌 MQTT 上报（`gateway.mqtt.enabled`），见 [NATS 消息总线](nats_architecture.md#4-内嵌-mqtt)。
+
+### 使用设备时间戳（`mqtt_sub` / `http`）
+
+默认情况下，数据点的时间是网关收到消息的时间。消息本身带有测量时间时，在 `mqtt_sub` 的主题或 `http` 的数据点上配置：
+
+```yaml
+topics:
+  - topic: devices/sensor_01/temperature   # 消息示例 {"value": 23.5, "meta": {"ts": 1796113815123}}
+    key: temperature
+    type: float
+    path: value
+    timestamp_path: meta.ts      # 时间字段的路径，写法与 path 相同
+    # timestamp_format: unix_ms  # 可省略
+```
+
+| `timestamp_format` | 含义 |
+|---|---|
+| 省略 | 自动识别：数字按数量级判断秒、毫秒、微秒或纳秒，字符串按 RFC 3339 |
+| `unix` / `unix_ms` / `unix_us` / `unix_ns` | 指定单位的 Unix 时间戳 |
+| `rfc3339` | 如 `2026-12-01T16:30:15+08:00` |
+| Go 时间布局 | 如 `"2006-01-02 15:04:05"`；布局不含时区时按网关本地时区解释 |
+
+- 字段缺失、无法解析、早于 2000 年或超前网关 24 小时以上时，**改用网关时间，数据不丢弃**，日志每分钟最多告警一次。消息不是 JSON 对象时同样如此。
+- 设备时钟需要自行保证准确，网关不做校正。
+- 迟到很久的数据仍会正常转发和续传，但汇总层（`storage.rollup`）对应窗口已写出时不会计入（计为 `late_points`），按时间间隔判断的过滤规则也会按设备时间计算。
 
 ### 用多协议模拟器接入南向数据
 

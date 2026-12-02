@@ -36,6 +36,7 @@ type MQTTSubAdapter struct {
 	mutex    sync.Mutex
 	running  bool
 	parser   *config.ConfigParser[config.MQTTSubConfig]
+	tsWarn   southbound.TimestampWarner
 }
 
 // TopicConfig 定义了要订阅的MQTT主题配置
@@ -48,6 +49,9 @@ type TopicConfig struct {
 	DeviceID  string                  `json:"device_id"`           // 设备ID，如果为空则使用适配器默认值
 	Tags      map[string]string       `json:"tags,omitempty"`      // 附加标签
 	Composite *CompositeExtractConfig `json:"composite,omitempty"` // 复合数据提取配置
+
+	TimestampPath   string `json:"timestamp_path,omitempty"`   // 设备时间戳的 JSON 路径，空则使用网关时间
+	TimestampFormat string `json:"timestamp_format,omitempty"` // 时间戳格式，空则自动识别
 }
 
 // CompositeExtractConfig 复合数据提取配置
@@ -122,6 +126,11 @@ func (a *MQTTSubAdapter) initWithConfig(config *config.MQTTSubConfig) error {
 			dataType = "string"
 		}
 
+		ts := southbound.TimestampSpec{Path: topicConfig.TimestampPath, Format: topicConfig.TimestampFormat}
+		if err := ts.Validate(); err != nil {
+			return fmt.Errorf("主题 %s: %w", topicConfig.Topic, err)
+		}
+
 		topic := TopicConfig{
 			Topic:    topicConfig.Topic,
 			QoS:      qos,
@@ -130,6 +139,9 @@ func (a *MQTTSubAdapter) initWithConfig(config *config.MQTTSubConfig) error {
 			Path:     topicConfig.Path,
 			DeviceID: topicConfig.DeviceID,
 			Tags:     topicConfig.Tags,
+
+			TimestampPath:   topicConfig.TimestampPath,
+			TimestampFormat: topicConfig.TimestampFormat,
 		}
 
 		// 转换复合对象配置
@@ -402,6 +414,8 @@ func (a *MQTTSubAdapter) createMessageHandler(topicCfg TopicConfig, ch chan<- mo
 		// 创建数据点
 		point := model.NewPoint(topicCfg.Key, deviceID, value, dataType)
 
+		a.applyDeviceTimestamp(&point, topicCfg, msg.Payload(), messageStart)
+
 		// 添加标签
 		point.AddTag("source", "mqtt_sub")
 		point.AddTag("topic", msg.Topic())
@@ -422,6 +436,23 @@ func (a *MQTTSubAdapter) createMessageHandler(topicCfg TopicConfig, ch chan<- mo
 			Str("type", string(dataType)).
 			Msg("发送MQTT订阅数据点")
 	}
+}
+
+// applyDeviceTimestamp 配置了 timestamp_path 时用消息中的时间替换网关时间；读取失败保留网关时间，不丢弃数据
+func (a *MQTTSubAdapter) applyDeviceTimestamp(point *model.Point, topicCfg TopicConfig, payload []byte, now time.Time) {
+	spec := southbound.TimestampSpec{Path: topicCfg.TimestampPath, Format: topicCfg.TimestampFormat}
+	if spec.Path == "" {
+		return
+	}
+	doc, err := southbound.DecodeTimestampDocument(payload)
+	if err == nil {
+		var ts time.Time
+		if ts, err = spec.Extract(doc, now); err == nil {
+			point.Timestamp = ts
+			return
+		}
+	}
+	a.tsWarn.Warn(a.Name(), topicCfg.Key, err)
 }
 
 // Stop 停止适配器

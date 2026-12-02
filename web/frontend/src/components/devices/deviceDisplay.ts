@@ -17,7 +17,7 @@ export const commandStates: Record<CommandStatus, { label: string; color: string
 };
 
 export const sources: Record<string, string> = { web: 'Web', rule: '规则引擎', nats: 'NATS', internal: '内部调用' };
-export const protocolLabels: Record<string, string> = { modbus: 'Modbus', mqtt_sub: 'MQTT', http: 'HTTP' };
+export const protocolLabels: Record<string, string> = { modbus: 'Modbus', mqtt_sub: 'MQTT', http: 'HTTP', opcua: 'OPC UA' };
 
 export function deviceId(device: DeviceIdentity) {
   return JSON.stringify([device.adapter, device.device_id]);

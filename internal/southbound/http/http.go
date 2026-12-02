@@ -35,6 +35,7 @@ type HTTPAdapter struct {
 	mutex     sync.Mutex
 	running   bool
 	parser    *config.ConfigParser[config.HTTPConfig]
+	tsWarn    southbound.TimestampWarner
 }
 
 // Endpoint 定义了要请求的HTTP端点
@@ -55,6 +56,9 @@ type DataPoint struct {
 	DeviceID  string                  `json:"device_id"`           // 设备ID，如果为空则使用适配器默认值
 	Tags      map[string]string       `json:"tags,omitempty"`      // 附加标签
 	Composite *CompositeExtractConfig `json:"composite,omitempty"` // 复合数据提取配置
+
+	TimestampPath   string `json:"timestamp_path,omitempty"`   // 设备时间戳的 JSON 路径，空则使用网关时间
+	TimestampFormat string `json:"timestamp_format,omitempty"` // 时间戳格式，空则自动识别
 }
 
 // CompositeExtractConfig 复合数据提取配置
@@ -126,12 +130,20 @@ func (a *HTTPAdapter) initWithConfig(config *config.HTTPConfig) error {
 	// 转换端点配置，包含数据点信息
 	dataPoints := make([]DataPoint, len(config.DataPoints))
 	for i, dp := range config.DataPoints {
+		ts := southbound.TimestampSpec{Path: dp.TimestampPath, Format: dp.TimestampFormat}
+		if err := ts.Validate(); err != nil {
+			return fmt.Errorf("数据点 %s: %w", dp.Key, err)
+		}
+
 		dataPoint := DataPoint{
 			Key:      dp.Key,
 			Path:     dp.Path,
 			Type:     dp.Type,
 			DeviceID: dp.DeviceID,
 			Tags:     dp.Tags,
+
+			TimestampPath:   dp.TimestampPath,
+			TimestampFormat: dp.TimestampFormat,
 		}
 
 		// 转换复合对象配置
@@ -296,6 +308,17 @@ func (a *HTTPAdapter) pollEndpoint(ctx context.Context, endpoint Endpoint, ch ch
 		return
 	}
 
+	// 保留数字原文的解析结果，只在有数据点读取设备时间戳时生成
+	var tsDoc map[string]interface{}
+	for _, dp := range endpoint.DataPoints {
+		if dp.TimestampPath != "" {
+			if tsDoc, err = southbound.DecodeTimestampDocument(body); err != nil {
+				a.tsWarn.Warn(a.Name(), dp.Key, err)
+			}
+			break
+		}
+	}
+
 	// 处理每个数据点
 	for _, dp := range endpoint.DataPoints {
 		deviceID := a.pointDeviceID(dp)
@@ -341,6 +364,15 @@ func (a *HTTPAdapter) pollEndpoint(ctx context.Context, endpoint Endpoint, ch ch
 
 		// 创建数据点
 		point := model.NewPoint(dp.Key, deviceID, value, dataType)
+
+		// 读取失败保留网关时间，不丢弃数据
+		if spec := (southbound.TimestampSpec{Path: dp.TimestampPath, Format: dp.TimestampFormat}); spec.Path != "" && tsDoc != nil {
+			if ts, err := spec.Extract(tsDoc, requestStart); err != nil {
+				a.tsWarn.Warn(a.Name(), dp.Key, err)
+			} else {
+				point.Timestamp = ts
+			}
+		}
 
 		// 添加标签
 		point.AddTag("source", "http")

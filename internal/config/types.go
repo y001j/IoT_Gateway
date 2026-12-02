@@ -173,6 +173,32 @@ type ModbusRegister struct {
 	ByteOrder string `json:"byte_order,omitempty" yaml:"byte_order,omitempty" validate:"oneof=ABCD CDAB BADC DCBA"`
 }
 
+// OPCUAConfig OPC UA 适配器配置
+type OPCUAConfig struct {
+	AdapterConfig `json:",inline" yaml:",inline"`
+	Endpoint      string `json:"endpoint" yaml:"endpoint" validate:"required"`
+	// 采集方式：subscribe（默认，值变化时上报）| poll（按 interval 轮询）
+	Mode           string `json:"mode,omitempty" yaml:"mode,omitempty" validate:"oneof=subscribe poll"`
+	SecurityPolicy string `json:"security_policy,omitempty" yaml:"security_policy,omitempty" validate:"oneof=None Basic128Rsa15 Basic256 Basic256Sha256 Aes128_Sha256_RsaOaep Aes256_Sha256_RsaPss"`
+	SecurityMode   string `json:"security_mode,omitempty" yaml:"security_mode,omitempty" validate:"oneof=None Sign SignAndEncrypt"`
+	CertFile       string `json:"cert_file,omitempty" yaml:"cert_file,omitempty"`
+	KeyFile        string `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	Username       string `json:"username,omitempty" yaml:"username,omitempty"`
+	Password       string `json:"password,omitempty" yaml:"password,omitempty"`
+	DeviceID       string `json:"device_id,omitempty" yaml:"device_id,omitempty"`
+	// 时间戳来源：source（设备）| server | gateway。留空时订阅用 source，轮询用 gateway
+	Timestamp string      `json:"timestamp,omitempty" yaml:"timestamp,omitempty" validate:"oneof=source server gateway"`
+	Nodes     []OPCUANode `json:"nodes" yaml:"nodes" validate:"required,min=1"`
+}
+
+// OPCUANode 一个采集节点
+type OPCUANode struct {
+	NodeID   string            `json:"node_id" yaml:"node_id" validate:"required"` // 如 ns=2;s=Line1.Temperature
+	Key      string            `json:"key" yaml:"key" validate:"required"`
+	DeviceID string            `json:"device_id,omitempty" yaml:"device_id,omitempty"`
+	Tags     map[string]string `json:"tags,omitempty" yaml:"tags,omitempty"`
+}
+
 // HTTPConfig represents HTTP adapter configuration
 type HTTPConfig struct {
 	AdapterConfig `json:",inline" yaml:",inline"`
@@ -191,6 +217,9 @@ type HTTPDataPoint struct {
 	Type     string            `json:"type" yaml:"type" validate:"oneof=int float bool string location vector3d color vector array matrix timeseries"`
 	DeviceID string            `json:"device_id,omitempty" yaml:"device_id,omitempty"`
 	Tags     map[string]string `json:"tags,omitempty" yaml:"tags,omitempty"`
+	// 设备时间戳：留空使用网关时间
+	TimestampPath   string `json:"timestamp_path,omitempty" yaml:"timestamp_path,omitempty"`
+	TimestampFormat string `json:"timestamp_format,omitempty" yaml:"timestamp_format,omitempty"`
 	// 复合对象配置
 	Composite *HTTPCompositeConfig `json:"composite,omitempty" yaml:"composite,omitempty"`
 }
@@ -251,14 +280,17 @@ type MQTTSubConfig struct {
 
 // MQTTTopicConfig represents MQTT topic subscription configuration
 type MQTTTopicConfig struct {
-	Topic     string               `json:"topic" yaml:"topic" validate:"required"`
-	QoS       byte                 `json:"qos,omitempty" yaml:"qos,omitempty" validate:"max=2"`
-	Key       string               `json:"key" yaml:"key" validate:"required"`
-	Type      string               `json:"type,omitempty" yaml:"type,omitempty" validate:"oneof=int float bool string location vector3d color vector array matrix timeseries"`
-	Path      string               `json:"path,omitempty" yaml:"path,omitempty"`
-	DeviceID  string               `json:"device_id,omitempty" yaml:"device_id,omitempty"`
-	Tags      map[string]string    `json:"tags,omitempty" yaml:"tags,omitempty"`
-	Composite *MQTTCompositeConfig `json:"composite,omitempty" yaml:"composite,omitempty"`
+	Topic    string            `json:"topic" yaml:"topic" validate:"required"`
+	QoS      byte              `json:"qos,omitempty" yaml:"qos,omitempty" validate:"max=2"`
+	Key      string            `json:"key" yaml:"key" validate:"required"`
+	Type     string            `json:"type,omitempty" yaml:"type,omitempty" validate:"oneof=int float bool string location vector3d color vector array matrix timeseries"`
+	Path     string            `json:"path,omitempty" yaml:"path,omitempty"`
+	DeviceID string            `json:"device_id,omitempty" yaml:"device_id,omitempty"`
+	Tags     map[string]string `json:"tags,omitempty" yaml:"tags,omitempty"`
+	// 设备时间戳：留空使用网关时间
+	TimestampPath   string               `json:"timestamp_path,omitempty" yaml:"timestamp_path,omitempty"`
+	TimestampFormat string               `json:"timestamp_format,omitempty" yaml:"timestamp_format,omitempty"`
+	Composite       *MQTTCompositeConfig `json:"composite,omitempty" yaml:"composite,omitempty"`
 }
 
 // MQTTCompositeConfig MQTT复合数据提取配置
