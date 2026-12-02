@@ -1,7 +1,7 @@
 # 多阶段构建 Dockerfile for IoT Gateway
 
-# 阶段1: 构建前端
-FROM node:18-alpine AS frontend-builder
+# 阶段1: 构建前端（vite 7 需要 Node 20.19+；产物与架构无关，在构建机架构上执行）
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -18,7 +18,8 @@ COPY web/frontend/ .
 RUN npm run build
 
 # 阶段2: 构建后端
-FROM golang:1.24-alpine AS backend-builder
+# 在构建机架构上交叉编译到目标架构，避免在 QEMU 中编译
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS backend-builder
 
 # 安装必要的包
 RUN apk add --no-cache git ca-certificates tzdata
@@ -38,7 +39,8 @@ COPY . .
 COPY --from=frontend-builder /app/frontend/dist ./web/frontend/dist
 
 # 构建应用
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o gateway cmd/gateway/main.go
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o gateway ./cmd/gateway
 
 # 阶段3: 运行环境
 FROM alpine:latest
