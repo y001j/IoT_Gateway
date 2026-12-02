@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/y001j/iot-gateway/internal/southbound"
 )
 
 // InstanceStatus 描述一个适配器/连接器实例的状态
@@ -157,4 +159,26 @@ func copyConfigValue(v interface{}) interface{} {
 	default:
 		return v
 	}
+}
+
+// DisconnectedAdapters 返回正在运行但当前连不上数据源的适配器名称（按名称排序）。
+// 只统计实现了 southbound.ConnectionChecker 的适配器。
+func (m *Manager) DisconnectedAdapters() []string {
+	m.mu.Lock()
+	checkers := make(map[string]southbound.ConnectionChecker, len(m.adapters))
+	for name, adapter := range m.adapters {
+		if c, ok := adapter.(southbound.ConnectionChecker); ok {
+			checkers[name] = c
+		}
+	}
+	m.mu.Unlock()
+
+	var names []string
+	for name, c := range checkers {
+		if c.ConnectionError() != nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }

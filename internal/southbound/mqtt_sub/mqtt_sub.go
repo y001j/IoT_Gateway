@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -37,6 +38,11 @@ type MQTTSubAdapter struct {
 	running  bool
 	parser   *config.ConfigParser[config.MQTTSubConfig]
 	tsWarn   southbound.TimestampWarner
+
+	// 当前的数据通道，非 nil 表示已启动，重连后需要重新订阅
+	output atomic.Pointer[chan<- model.Point]
+	// 重连后订阅失败的错误
+	subscribeState southbound.ConnectionState
 }
 
 // TopicConfig 定义了要订阅的MQTT主题配置
@@ -204,6 +210,7 @@ func (a *MQTTSubAdapter) initWithConfig(config *config.MQTTSubConfig) error {
 	name := a.Name()
 	opts.SetOnConnectHandler(func(client mqtt.Client) {
 		log.Info().Str("name", name).Msg("MQTT订阅适配器连接成功")
+		a.resubscribe(client)
 	})
 	opts.SetConnectionLostHandler(func(client mqtt.Client, err error) {
 		log.Error().Err(err).Str("name", name).Msg("MQTT订阅适配器连接断开")
@@ -292,6 +299,9 @@ func (a *MQTTSubAdapter) Start(ctx context.Context, ch chan<- model.Point) error
 				Msg("订阅MQTT主题成功")
 		}
 	}
+
+	a.subscribeState.SetConnectionError(nil)
+	a.output.Store(&ch)
 
 	// 监听停止信号
 	stopCh := a.stopCh
@@ -455,6 +465,38 @@ func (a *MQTTSubAdapter) applyDeviceTimestamp(point *model.Point, topicCfg Topic
 	a.tsWarn.Warn(a.Name(), topicCfg.Key, err)
 }
 
+// resubscribe 自动重连后恢复订阅。使用 CleanSession，代理不会保留订阅，
+// 以前重连后连接正常却再也收不到数据。首次连接时尚未启动完成，由 Start 订阅。
+func (a *MQTTSubAdapter) resubscribe(client mqtt.Client) {
+	ch := a.output.Load()
+	if ch == nil {
+		return
+	}
+	var failed error
+	for _, topicCfg := range a.topics {
+		token := client.Subscribe(topicCfg.Topic, topicCfg.QoS, a.createMessageHandler(topicCfg, *ch))
+		err := fmt.Errorf("等待订阅确认超时")
+		if token.WaitTimeout(5 * time.Second) {
+			err = token.Error()
+		}
+		if err != nil {
+			failed = fmt.Errorf("重新订阅 %s 失败: %w", topicCfg.Topic, err)
+			a.SetLastError(failed)
+			log.Error().Err(err).Str("name", a.Name()).Str("topic", topicCfg.Topic).Msg("重新订阅MQTT主题失败")
+		}
+	}
+	a.subscribeState.SetConnectionError(failed)
+}
+
+// ConnectionError 实现 southbound.ConnectionChecker
+func (a *MQTTSubAdapter) ConnectionError() error {
+	// IsConnected 在自动重连期间也返回 true，这里要看连接是否真的打开
+	if a.client != nil && !a.client.IsConnectionOpen() {
+		return fmt.Errorf("MQTT代理未连接")
+	}
+	return a.subscribeState.ConnectionError()
+}
+
 // Stop 停止适配器
 func (a *MQTTSubAdapter) Stop() error {
 	a.mutex.Lock()
@@ -464,6 +506,7 @@ func (a *MQTTSubAdapter) Stop() error {
 		return nil
 	}
 
+	a.output.Store(nil)
 	close(a.stopCh)
 	a.running = false
 	return nil

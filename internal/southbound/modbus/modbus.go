@@ -64,6 +64,7 @@ type slaveState struct {
 // ModbusAdapter Modbus 适配器，支持 TCP 和 RTU 模式
 type ModbusAdapter struct {
 	*southbound.BaseAdapter
+	southbound.ConnectionState
 	mode       string // "tcp" 或 "rtu"
 	interval   time.Duration
 	client     modbus.Client
@@ -432,6 +433,7 @@ func (a *ModbusAdapter) loop(ctx context.Context, ch chan<- model.Point, stopCh,
 		g.nextDue = now
 	}
 	a.resetSlaves()
+	a.SetConnectionError(nil)
 
 	poll := func(now time.Time) {
 		// 先推进采集计划：连接不上时也按周期等待，不会每次唤醒都重试
@@ -446,6 +448,7 @@ func (a *ModbusAdapter) loop(ctx context.Context, ch chan<- model.Point, stopCh,
 			if err := a.connect(); err != nil {
 				a.SetLastError(err)
 				a.SetHealthStatus("unhealthy", "连接失败: "+err.Error())
+				a.SetConnectionError(err)
 				log.Warn().Err(err).Str("name", a.Name()).Dur("retry_in", backoff).Msg("Modbus连接失败，稍后重试")
 				nextConnect = now.Add(backoff)
 				backoff *= 2
@@ -608,6 +611,7 @@ func (a *ModbusAdapter) pollGroups(ch chan<- model.Point, groups []*readGroup, n
 			case errConnection:
 				log.Error().Err(err).Str("name", a.Name()).Uint8("slave_id", g.slaveID).Msg("Modbus连接断开")
 				a.SetHealthStatus("unhealthy", "连接断开: "+err.Error())
+				a.SetConnectionError(err)
 				return true, err
 			case errException:
 				responded++
@@ -695,6 +699,12 @@ func (a *ModbusAdapter) updateHealth(cycleErrs int, lastErr error) {
 		if a.slaves[id].offline {
 			offline = append(offline, strconv.Itoa(int(id)))
 		}
+	}
+	// 异常码等错误说明从站在线，只有从站无响应才算连接异常
+	if len(offline) > 0 {
+		a.SetConnectionError(fmt.Errorf("从站 %s 无响应", strings.Join(offline, ",")))
+	} else {
+		a.SetConnectionError(nil)
 	}
 	switch {
 	case len(offline) > 0 && len(offline) == len(a.slaveOrder):

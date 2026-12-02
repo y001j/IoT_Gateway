@@ -59,6 +59,7 @@ type node struct {
 // Adapter OPC UA 适配器。重连由本适配器管理：库自带的自动重连在连接被拒绝时会直接放弃。
 type Adapter struct {
 	*southbound.BaseAdapter
+	southbound.ConnectionState
 
 	cfg      config.OPCUAConfig
 	nodes    []node
@@ -199,6 +200,7 @@ func (a *Adapter) Start(ctx context.Context, ch chan<- model.Point) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	a.cancel, a.done = cancel, done
+	a.SetConnectionError(nil)
 	a.setHealth("degraded", "正在连接")
 	a.SetRunning(true)
 	go func() {
@@ -233,6 +235,7 @@ func (a *Adapter) run(ctx context.Context, ch chan<- model.Point) {
 			backoff = minBackoff
 		}
 		a.SetLastError(err)
+		a.SetConnectionError(err)
 		a.setHealth("unhealthy", err.Error())
 		log.Warn().Err(err).Str("name", a.Name()).Dur("retry_in", backoff).Msg("OPC UA连接中断，稍后重连")
 		select {
@@ -337,6 +340,7 @@ func (a *Adapter) poll(ctx context.Context, client *gopcua.Client, ch chan<- mod
 			if err != nil {
 				return fmt.Errorf("读取节点失败: %w", err)
 			}
+			a.SetConnectionError(nil)
 			for i, v := range values {
 				a.emit(ch, from+i, v, start)
 			}
@@ -382,6 +386,7 @@ func (a *Adapter) subscribe(ctx context.Context, client *gopcua.Client, ch chan<
 	if monitored == 0 {
 		return errors.New("没有任何节点订阅成功，请检查 node_id")
 	}
+	a.SetConnectionError(nil)
 	a.updateHealth()
 
 	probe := time.NewTicker(a.probe)
