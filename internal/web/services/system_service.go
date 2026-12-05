@@ -80,7 +80,7 @@ func (s *systemService) GetStatus() (*models.SystemStatus, error) {
 	status := &models.SystemStatus{
 		Status:    "running",
 		Uptime:    time.Since(s.startTime).String(),
-		Version:   "1.0.0",
+		Version:   "development", // 接口层替换为构建版本
 		StartTime: s.startTime,
 	}
 	m, err := s.GetMetrics()
@@ -149,7 +149,7 @@ func (s *systemService) GetHealth() (*models.HealthCheck, error) {
 		Service:   "iot-gateway-web",
 		Status:    "unknown",
 		Timestamp: time.Now(),
-		Version:   "1.0.0",
+		Version:   "development", // 接口层替换为构建版本
 		Checks:    []models.Check{},
 	}
 	if s.healthProvider != nil {

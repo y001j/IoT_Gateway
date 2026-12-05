@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useMemo } from 'react';
 import { Card, Empty, Spin } from 'antd';
 import * as echarts from 'echarts';
+import dayjs from 'dayjs';
+import { roundValue } from '../../utils/format';
 
 
 /** ECharts 坐标轴 tooltip 的参数 */
@@ -164,7 +166,7 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
           params.forEach((param) => {
             const color = param.color;
             const value = typeof param.value[1] === 'number' 
-              ? param.value[1].toFixed(2) 
+              ? roundValue(param.value[1], param.seriesName) 
               : param.value[1];
             content += `<span style="color:${color}">●</span> ${param.seriesName}: ${value}<br/>`;
           });
@@ -188,7 +190,8 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
       },
       xAxis: {
         type: 'time',
-        name: xAxisLabel,
+        // 图例占用底部时不显示时间轴标题，否则两者重叠（刻度本身就是时间）
+        name: showLegend ? undefined : xAxisLabel,
         nameLocation: 'middle',
         nameGap: 25,
         axisLine: {
@@ -202,7 +205,7 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
         },
         axisLabel: {
           formatter: function (value: number) {
-            return echarts.format.formatTime(timeFormat, value);
+            return dayjs(value).format(timeFormat);
           },
           fontSize: 10,
         },

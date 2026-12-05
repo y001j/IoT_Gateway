@@ -738,6 +738,13 @@ func GetLightweightMetrics() *LightweightMetrics {
 	return globalLightweightMetrics
 }
 
+// SetVersion 设置指标中报告的网关版本
+func (m *LightweightMetrics) SetVersion(version string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.SystemMetrics.Version = version
+}
+
 // SetUpdateCallback 设置自定义更新回调函数
 func (m *LightweightMetrics) SetUpdateCallback(callback func()) {
 	m.mu.Lock()

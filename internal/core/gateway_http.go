@@ -315,7 +315,7 @@ func (rt *Runtime) GatewayHTTPHandler(gatewayPort string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"name":         "IoT Gateway",
-			"version":      "1.0.0",
+			"version":      BuildVersion,
 			"nats_port":    natsPort,
 			"gateway_port": gatewayPort,
 		})

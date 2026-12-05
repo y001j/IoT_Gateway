@@ -89,7 +89,7 @@ type Sink interface {
 ```
 
 - 每个连接器有独立的有界队列和写入协程（`dispatcher.go`）。队列满时丢弃并计数，慢的连接器不会阻塞管道和其他连接器。
-- 开启 `buffer.enabled` 的连接器不走分发器，由 `SinkRunner` 从持久化流读取：目标不可用时数据留在本地磁盘，恢复后按原顺序补发，见 [本地暂存](design_local_storage.md)。
+- 缓冲的连接器（`mqtt`、`influxdb` 默认开启，其他类型需 `buffer.enabled: true`）不走分发器，由 `SinkRunner` 从持久化流读取：目标不可用时数据留在本地磁盘，恢复后按原顺序补发，见 [本地暂存](design_local_storage.md)。
 - 主题用 `model.DataSubject` 构造，设备 ID 和键中的 `.`、`*`、`>`、空白会被转义。
 
 管道参数：

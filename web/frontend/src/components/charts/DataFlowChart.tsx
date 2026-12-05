@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { formatValue } from '../../utils/format';
+import { formatPointValue } from '../../utils/history';
 import { Alert, Button, Card, Col, Empty, Row, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
@@ -20,7 +22,7 @@ const WINDOW = '1m';
 
 const lineOption = (title: string, unit: string, color: string, data: [number, number | null][]) => ({
   title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
-  tooltip: { trigger: 'axis' },
+  tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => formatPointValue(v) },
   grid: { left: 60, right: 20, top: 50, bottom: 30 },
   xAxis: { type: 'time' },
   yAxis: { type: 'value', name: unit },
@@ -82,7 +84,7 @@ const DataFlowChart: React.FC<DataFlowChartProps> = ({ height = 400, refreshInte
       render: (value: unknown, record: DataFlowMetrics) => {
         // 0 和 false 是有效的值
         if (value === null || value === undefined) return <Text type="secondary">-</Text>;
-        const text = typeof value === 'number' ? String(Math.round(value * 100) / 100) : JSON.stringify(value);
+        const text = formatValue(value, record.key);
         return (
           <Tooltip title={`时间: ${new Date(record.last_timestamp).toLocaleString()}`}>
             <Text code style={{ fontSize: 12 }}>{text.length > 60 ? `${text.slice(0, 60)}…` : text}</Text>

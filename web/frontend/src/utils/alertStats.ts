@@ -28,3 +28,20 @@ export function normalizeAlertStats(raw: ApiAlertStats | null | undefined): Aler
     recentTrends: trends.map((t): AlertTrend => ({ date: new Date(t.date), count: t.count || 0 })),
   };
 }
+
+export interface AlertTargetSource {
+  device_id?: string;
+  key?: string;
+  value?: unknown;
+  data?: Record<string, unknown>;
+}
+
+// 规则引擎告警的设备、数据键和值放在 data 中，顶层字段为空
+export function alertTarget(alert: AlertTargetSource): { device_id?: string; key?: string; value?: unknown } {
+  const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+  return {
+    device_id: text(alert.device_id) ?? text(alert.data?.device_id),
+    key: text(alert.key) ?? text(alert.data?.key),
+    value: alert.value ?? alert.data?.value,
+  };
+}

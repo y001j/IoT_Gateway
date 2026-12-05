@@ -45,7 +45,7 @@ type Service interface {
 
 | 路径 | 说明 |
 |---|---|
-| `/health` | 汇总各组件的真实状态：NATS、插件实例、规则引擎、MQTT、本地暂存等；有适配器未运行或连不上数据源时为 degraded（HTTP 200），unhealthy 时返回 503 |
+| `/health` | 汇总各组件的真实状态：NATS、插件实例、规则引擎、MQTT、本地暂存等；有适配器未运行或连不上数据源、或配置了缓冲的连接器退回直连模式时为 degraded（HTTP 200），unhealthy 时返回 503 |
 | `/metrics` | JSON 指标；`?format=text` 输出 Prometheus 文本格式 |
 | `/info` | 网关名称、版本、端口 |
 | `/storage` | 本地暂存和缓冲连接器的状态 |
@@ -65,6 +65,16 @@ type Service interface {
 | `northbound` | 连接器实例 |
 | `web_ui` | Web 服务端口、CORS 白名单、认证（JWT、登录锁定） |
 | `database` | Web 服务的用户、会话、告警数据库（SQLite 路径） |
+
+`web_ui.auth` 中没写的项使用默认值：
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `token_duration` | 24h | 登录令牌有效期 |
+| `refresh_duration` | 168h | |
+| `max_login_attempts` | 5 | 连续失败达到次数后锁定该用户名；写 `0` 表示不限制 |
+| `lockout_duration` | 15m | 锁定时长 |
+| `password_min_length` | 6 | 修改密码和新建用户时的最小长度；写 `0` 表示不限制 |
 
 环境变量：`IOT_GATEWAY_DATA_DIR`（数据目录，默认 `./data`）、`IOT_GATEWAY_ADMIN_PASSWORD`（首个管理员的初始密码）、`IOT_GATEWAY_ENABLE_OPTIMIZED_AGGREGATE`（分片聚合实现）。viper 的 `AutomaticEnv` 只能覆盖顶层配置项，嵌套配置（如 `gateway.nats_url`）请在配置文件中修改。
 

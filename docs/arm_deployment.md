@@ -2,6 +2,17 @@
 
 网关是纯 Go 程序（SQLite 使用纯 Go 实现 `modernc.org/sqlite`），用 `CGO_ENABLED=0` 交叉编译即可得到静态链接的二进制，不需要 ARM 交叉编译工具链。
 
+## 下载发布版本
+
+不想自己编译时，从 [Releases](https://github.com/y001j/IoT_Gateway/releases) 下载，用同时提供的校验文件核对：
+
+| 文件 | 内容 |
+|---|---|
+| `iot-gateway-linux-arm64` 等 | 单个网关可执行文件（不含前端和配置），用 `checksums.txt` 校验 |
+| `maien-gateway-<版本>-linux-arm64.tar.gz` | 网关、构建好的 Web 前端、工业配置模板，用同名 `.sha256` 校验 |
+
+发布版本只提供 64 位 ARM；32 位 ARM 需自行编译。
+
 ## 1. 编译
 
 一键脚本（Linux/macOS 用 `build-arm.sh`，Windows 用 `build-arm.bat`）：
@@ -78,11 +89,11 @@ rule_engine:
   matched_events: sampled    # 规则命中事件抽样，减少开销
 
 storage:
-  max_disk: "1GB"            # 开启本地暂存时按存储容量设置
+  max_disk: "1GB"            # 本地暂存默认开启，按设备存储容量设置
 ```
 
 - 内存很紧张时可以关闭 Web 服务（`web_ui.enabled: false`），通过 8080 的 `/health`、`/metrics` 监控。
-- SD 卡寿命：开启本地暂存时 `storage.sync_interval` 不要设得太短（默认 10s）。
+- 本地暂存**默认开启**，采集数据会持续写入闪存（原始数据默认最多 2 GB / 24 小时）。不需要断网续传和历史查询时设 `storage.enabled: false`；保留时 `storage.sync_interval` 不要设得太短（默认 10s），以延长 SD 卡寿命。
 - 不支持文件监控的系统关闭热加载，见 [热加载](HOT_RELOAD_CONFIGURATION.md)。
 
 在设备上测吞吐量：

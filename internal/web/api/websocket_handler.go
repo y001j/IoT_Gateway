@@ -1093,7 +1093,7 @@ func (h *WebSocketHandler) calculateLocationDerivedValues(data map[string]interf
 
 	derived := map[string]interface{}{
 		"display_value": fmt.Sprintf("%.6f,%.6f", lat, lng),
-		"summary":       fmt.Sprintf("GPS (%.4f, %.4f)", lat, lng),
+		"summary":       fmt.Sprintf("GPS (%.6f, %.6f)", lat, lng),
 		"coordinate":    fmt.Sprintf("%.6f,%.6f", lat, lng),
 	}
 

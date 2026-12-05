@@ -213,7 +213,9 @@ func TestAlertIntegrationFlow(t *testing.T) {
 		t.Fatalf("告警内容错误: %+v", a)
 	}
 	testutil.WaitFor(t, 3*time.Second, func() bool { return hookCalls.Load() == 1 }, "应通过 webhook 渠道发送通知")
-	if st := integ.GetStats(); st["throttle_entries"] != 1 || st["nats_subscriptions"] != 2 {
+	// 节流条目在告警创建之后才记录，慢机器上要等一下
+	testutil.WaitFor(t, 3*time.Second, func() bool { return integ.GetStats()["throttle_entries"] == 1 }, "应记录节流条目")
+	if st := integ.GetStats(); st["nats_subscriptions"] != 2 {
 		t.Fatalf("集成服务状态错误: %v", st)
 	}
 

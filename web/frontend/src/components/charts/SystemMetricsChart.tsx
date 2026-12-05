@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { roundValue } from '../../utils/format';
 import { Card, Select, Space, Typography, Button, Spin, Alert } from 'antd';
 import { LineChartOutlined, ReloadOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
@@ -144,7 +145,7 @@ const SystemMetricsChart: React.FC<SystemMetricsChartProps> = ({
             title: '未知指标',
             color: '#d9d9d9',
             yMax: null,
-            formatter: (value: number) => `${value}`,
+            formatter: (value: number) => `${roundValue(value)}`,
           };
       }
     };

@@ -48,6 +48,8 @@ import type {
 } from '../types/alert';
 
 import { asHttpError, errorMessage } from '../utils/errors';
+import { alertTarget } from '../utils/alertStats';
+import { formatValue, roundReplacer } from '../utils/format';
 import { channelConfigTemplate, channelRequest, minLevelText, notificationRecords, LEVEL_LABELS, type ChannelFormValues } from '../utils/channels';
 // Constants that were imported as types
 const ALERT_LEVELS = [
@@ -432,11 +434,10 @@ export const AlertsPage: React.FC = () => {
       title: '标题',
       dataIndex: 'title',
       key: 'title',
-      ellipsis: true,
       render: (title: string, record: Alert) => (
         <Button
           type="link"
-          style={{ padding: 0, height: 'auto', fontWeight: 'normal' }}
+          style={{ padding: 0, height: 'auto', fontWeight: 'normal', whiteSpace: 'normal', textAlign: 'left', wordBreak: 'break-word' }}
           onClick={() => handleShowAlertDetail(record)}
         >
           {title}
@@ -497,25 +498,28 @@ export const AlertsPage: React.FC = () => {
       title: '设备/键值',
       key: 'device_key',
       width: 150,
-      render: (_: unknown, record: Alert) => (
+      render: (_: unknown, record: Alert) => {
+        const target = alertTarget(record);
+        return (
         <div>
-          {record.device_id && (
+          {target.device_id && (
             <div style={{ fontSize: '12px', color: '#666' }}>
-              设备: {record.device_id}
+              设备: {target.device_id}
             </div>
           )}
-          {record.key && (
+          {target.key && (
             <div style={{ fontSize: '12px', color: '#666' }}>
-              键: {record.key}
+              键: {target.key}
             </div>
           )}
-          {record.value && (
+          {target.value !== undefined && (
             <div style={{ fontSize: '12px', color: '#666' }}>
-              值: {JSON.stringify(record.value)}
+              值: {formatValue(target.value, target.key)}
             </div>
           )}
         </div>
-      ),
+        );
+      },
     },
     {
       title: '创建时间',
@@ -947,6 +951,8 @@ export const AlertsPage: React.FC = () => {
 
 
 
+  const selectedTarget = selectedAlert ? alertTarget(selectedAlert) : {};
+
   return (
     <div>
       {/* 实时告警通知 */}
@@ -1242,25 +1248,25 @@ export const AlertsPage: React.FC = () => {
             </Card>
 
             {/* 设备信息 */}
-            {(selectedAlert.device_id || selectedAlert.key || selectedAlert.value !== undefined) && (
+            {(selectedTarget.device_id || selectedTarget.key || selectedTarget.value !== undefined) && (
               <Card size="small" title="设备信息" style={{ marginBottom: 16 }}>
                 <Row gutter={16}>
-                  {selectedAlert.device_id && (
+                  {selectedTarget.device_id && (
                     <Col xs={24} sm={8}>
                       <Text strong>设备ID: </Text>
-                      <Text code>{selectedAlert.device_id}</Text>
+                      <Text code>{selectedTarget.device_id}</Text>
                     </Col>
                   )}
-                  {selectedAlert.key && (
+                  {selectedTarget.key && (
                     <Col xs={24} sm={8}>
                       <Text strong>数据键: </Text>
-                      <Text code>{selectedAlert.key}</Text>
+                      <Text code>{selectedTarget.key}</Text>
                     </Col>
                   )}
-                  {selectedAlert.value !== undefined && (
+                  {selectedTarget.value !== undefined && (
                     <Col xs={24} sm={8}>
                       <Text strong>触发值: </Text>
-                      <Text code>{JSON.stringify(selectedAlert.value)}</Text>
+                      <Text code>{formatValue(selectedTarget.value, selectedTarget.key)}</Text>
                     </Col>
                   )}
                 </Row>
@@ -1350,7 +1356,7 @@ export const AlertsPage: React.FC = () => {
                   overflow: 'auto',
                   maxHeight: '200px'
                 }}>
-                  {JSON.stringify(selectedAlert.data, null, 2)}
+                  {JSON.stringify(selectedAlert.data, roundReplacer, 2)}
                 </pre>
               </Card>
             )}

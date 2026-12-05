@@ -53,7 +53,7 @@
 
 ## 快速开始
 
-需要 Go 1.24+、Node.js 18+，不需要单独安装 NATS。
+需要 Go 1.24+、Node.js 20.19+ 或 22.12+，不需要单独安装 NATS。
 
 ```bash
 git clone https://github.com/y001j/IoT_Gateway.git
@@ -196,7 +196,7 @@ flowchart TB
     class Device edge
 ```
 
-- **原始数据输出**：默认直接进入各连接器的独立队列。有可用的本地暂存且连接器启用 `buffer.enabled` 时，该连接器改由 `SinkRunner` 从 `IOT_RAW` 读取原始批次并补发。主题订阅的规则结果和告警走独立队列。
+- **原始数据输出**：默认直接进入各连接器的独立队列。本地暂存可用且连接器启用缓冲时（`mqtt`、`influxdb` 默认启用，其他类型设置 `buffer.enabled: true`），该连接器改由 `SinkRunner` 从 `IOT_RAW` 读取原始批次并补发。主题订阅的规则结果和告警走独立队列。
 - **消息总线与暂存**：NATS 可内嵌或外接。同一总线同时承载采集数据、规则输出和告警。内嵌 MQTT 按配置启用；默认聚合实现可把窗口状态保存到 JetStream KV `IOT_AGG_STATE`。
 - **Web 与设备控制**：静态前端独立托管，网关提供 REST API 和 WebSocket。告警服务合并重复告警，将告警变更经 `iot.frontend.alerts` 推送给浏览器。Web 控制、规则 `write` 动作和可选的 NATS 请求主题 `iot.cmd.write.<设备>.<键>` 共用设备写入路由。图中的虚线表示写入路径。
 
@@ -214,6 +214,10 @@ flowchart TB
 要把规则结果或告警写入某个连接器，在连接器上配置 `subscriptions`（例如 `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`），并可用 `filter` 按设备和数据键筛选，见 [NATS 消息总线](docs/nats_architecture.md#3-连接器订阅)。
 
 ## 部署
+
+### 下载
+
+[Releases](https://github.com/y001j/IoT_Gateway/releases) 提供 Linux（amd64、arm64）、macOS、Windows 的网关可执行文件，以及含 Web 前端和配置模板的 Linux ARM64 安装包。单个可执行文件不含前端和 `config.yaml`，从对应版本的源码获取。
 
 ### 编译
 
@@ -319,29 +323,35 @@ cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 
 ## 界面截图
 
-### 主控制台 - 实时监控仪表板
-![仪表板概览](docs/screen/dashboard-overview.png)
+### 仪表盘
+![仪表盘](docs/screen/dashboard-overview.png)
 
-### 系统监控 - 性能指标
+### 系统监控
 ![系统监控](docs/screen/system-monitoring.png)
 
-### 插件管理 - 适配器与连接器
-![插件管理](docs/screen/plugin-management.png)
+### 连接监控概览
+![连接监控概览](docs/screen/network-status.png)
 
-### 规则管理
-![规则引擎管理](docs/screen/rule-engine-management.png)
+### 适配器监控
+![适配器监控](docs/screen/connection-monitoring.png)
+
+### 数据流监控
+![数据流监控](docs/screen/device-data-statistics.png)
 
 ### 告警管理
 ![告警管理](docs/screen/alert-management.png)
 
-### 网络状态
-![网络状态](docs/screen/network-status.png)
+### 历史数据
+![历史数据](docs/screen/history-data.png)
 
-### 连接监控 - 实时数据流
-![连接监控](docs/screen/connection-monitoring.png)
+### 插件管理
+![插件管理](docs/screen/plugin-management.png)
 
-### 设备数据统计
-![设备数据统计](docs/screen/device-data-statistics.png)
+### 规则管理
+![规则管理](docs/screen/rule-engine-management.png)
+
+### 设备管理
+![设备管理](docs/screen/device-control.png)
 
 ### 系统设置
 ![系统设置](docs/screen/system-settings.png)

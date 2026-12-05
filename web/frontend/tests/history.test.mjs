@@ -47,6 +47,9 @@ test('formatPointValue', () => {
   assert.equal(formatPointValue(undefined), '');
   assert.equal(formatPointValue({ x: 1 }), '{"x":1}');
   assert.equal(formatPointValue(true), 'true');
+  assert.equal(formatPointValue(3.14159), '3.14');
+  assert.equal(formatPointValue({ x: 1.005001, n: [2.5, 7] }), '{"x":1.01,"n":[2.5,7]}');
+  assert.equal(formatPointValue('3.14159'), '3.14159'); // 字符串是原文，不处理
   const cyclic = {};
   cyclic.self = cyclic;
   assert.equal(formatPointValue(cyclic), '[object Object]');

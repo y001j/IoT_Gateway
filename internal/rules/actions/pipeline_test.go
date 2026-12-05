@@ -95,7 +95,7 @@ func TestAggregateThenAlertPipeline(t *testing.T) {
 	}
 	var a rules.Alert
 	json.Unmarshal(msg.Data, &a)
-	if a.Key != "temp_win" || a.Message != "d1 窗口均值 36.666666666666664" {
+	if a.Key != "temp_win" || a.Message != "d1 窗口均值 36.67" /* 文字里最多 2 位小数，Value 字段仍是原值 */ {
 		t.Fatalf("告警应基于聚合结果: %+v", a)
 	}
 	send(100, 20)

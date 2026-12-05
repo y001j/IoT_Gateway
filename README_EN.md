@@ -54,7 +54,7 @@ This is built-in behaviour with no off switch. Run `gateway -telemetry-show` to 
 
 ## Quick Start
 
-Requires Go 1.24+ and Node.js 18+. No separate NATS installation is needed.
+Requires Go 1.24+ and Node.js 20.19+ or 22.12+. No separate NATS installation is needed.
 
 ```bash
 git clone https://github.com/y001j/IoT_Gateway.git
@@ -195,13 +195,17 @@ flowchart TB
     class Device edge
 ```
 
-- **Raw output:** Raw batches take the direct dispatch path by default. When local storage is available and a sink enables `buffer.enabled`, its `SinkRunner` reads raw batches from `IOT_RAW` and resumes delivery after an outage. Subscribed rule outputs and alerts have a separate queue.
+- **Raw output:** Raw batches take the direct dispatch path by default. When local storage is available and a sink is buffered (`mqtt` and `influxdb` by default; other types need `buffer.enabled: true`), its `SinkRunner` reads raw batches from `IOT_RAW` and resumes delivery after an outage. Subscribed rule outputs and alerts have a separate queue.
 - **Bus and storage:** An embedded or external NATS instance carries raw data, rule outputs, and alerts. The embedded MQTT listener is configurable. The default aggregation engine can persist window state in the JetStream KV bucket `IOT_AGG_STATE`.
 - **Web and control:** The static frontend is hosted separately and uses the gateway's REST API and WebSocket. The alert service deduplicates alerts and pushes changes to the browser via `iot.frontend.alerts`. Web controls, rule `write` actions, and the optional NATS request subject `iot.cmd.write.<device>.<key>` share device write routing. Dashed arrows show the write path.
 
 To send rule results or alerts to a sink, configure `subscriptions` on it (for example `["iot.rules.aggregate.>", {subject: "iot.alerts.>", data_type: alert}]`) and optionally a `filter` by device and key.
 
 ## Deployment
+
+### Download
+
+[Releases](https://github.com/y001j/IoT_Gateway/releases) provide gateway binaries for Linux (amd64, arm64), macOS and Windows, plus a Linux ARM64 package with the web UI and a configuration template. The single binaries do not include the web UI or `config.yaml`; take those from the source of the same version.
 
 ### Build
 
@@ -311,23 +315,29 @@ Dual-licensed: [AGPL-3.0](LICENSE) or a commercial license, see [LICENSING.md](L
 ### System monitoring
 ![System monitoring](docs/screen/system-monitoring.png)
 
+### Connection monitoring overview
+![Connection monitoring overview](docs/screen/network-status.png)
+
+### Adapter monitoring
+![Adapter monitoring](docs/screen/connection-monitoring.png)
+
+### Data flow monitoring
+![Data flow monitoring](docs/screen/device-data-statistics.png)
+
+### Alerts
+![Alerts](docs/screen/alert-management.png)
+
+### History
+![History](docs/screen/history-data.png)
+
 ### Plugin management
 ![Plugin management](docs/screen/plugin-management.png)
 
 ### Rule management
 ![Rule management](docs/screen/rule-engine-management.png)
 
-### Alerts
-![Alerts](docs/screen/alert-management.png)
-
-### Network status
-![Network status](docs/screen/network-status.png)
-
-### Connection monitoring
-![Connection monitoring](docs/screen/connection-monitoring.png)
-
-### Device data statistics
-![Device data statistics](docs/screen/device-data-statistics.png)
+### Device management
+![Device management](docs/screen/device-control.png)
 
 ### System settings
 ![System settings](docs/screen/system-settings.png)

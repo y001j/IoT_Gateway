@@ -398,6 +398,7 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 	// 初始化轻量级指标收集器
 	metrics.InitLightweightMetrics()             // 初始化全局单例
 	rt.metrics = metrics.GetLightweightMetrics() // 使用全局单例
+	rt.metrics.SetVersion(BuildVersion)
 
 	// 摄像头按需推流（监管 MediaMTX 子进程，异常不影响数据采集）
 	var videoService *video.Service
