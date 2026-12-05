@@ -8,7 +8,7 @@
 
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue.svg)](https://golang.org)
 [![React Version](https://img.shields.io/badge/React-18+-blue.svg)](https://reactjs.org)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL--3.0%20%2F%20Commercial-blue.svg)](LICENSING.md)
 
 **📖 语言版本 | Language Versions**:
 [🇨🇳 中文](README.md) | [🇺🇸 English](README_EN.md)
@@ -303,7 +303,7 @@ cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 
 ## 许可证
 
-本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。
+本项目采用双重授权：[AGPL-3.0](LICENSE)，或另行取得商业授权。说明见 [LICENSING.md](LICENSING.md)。改用 AGPL-3.0 之前发布的版本仍按 MIT 授权。
 
 ## 致谢
 

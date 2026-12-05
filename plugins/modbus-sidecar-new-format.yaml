@@ -8,7 +8,7 @@ metadata:
   mode: "isp-sidecar"
   description: "Modbus适配器（ISP Sidecar模式）"
   author: "IoT Gateway Team"
-  license: "MIT"
+  license: "AGPL-3.0-only"
   tags:
     category: "industrial"
     protocol: "modbus"
