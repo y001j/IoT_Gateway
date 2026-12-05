@@ -180,7 +180,7 @@ export default function DeviceDetails({ target, isAdmin, canControl, onClose, on
           type={outcome.status === 'verified' ? 'success' : outcome.status === 'failed' ? 'error' : outcome.status === 'acknowledged' ? 'info' : 'warning'}
           message={`${commandStates[outcome.status].label}${result?.id ? ` · 记录 #${result.id}` : ''}`}
           description={<Space size={2} direction="vertical">
-            {result?.read_at && <span>读回 {displayValue(result.read_value)} · {localTime(result.read_at)}</span>}
+            {result?.read_at && <span>读回 {String(result.read_value)} · {localTime(result.read_at)}</span>}
             {(outcome.error || result?.detail) && <span>{[outcome.error, result?.detail].filter(Boolean).join('。')}</span>}
             {outcome.status === 'unknown' && <span>先检查设备的最新值和控制记录，再决定是否重新下发。</span>}
           </Space>} />}

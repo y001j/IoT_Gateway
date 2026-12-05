@@ -136,7 +136,7 @@ const HistoryPage: React.FC = () => {
   const chartOption = useMemo(() => {
     if (!result || !numeric) return null;
     return {
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => formatPointValue(v) },
       grid: { left: 56, right: 24, top: 24, bottom: 64 },
       xAxis: { type: 'time' },
       yAxis: { type: 'value', scale: true },

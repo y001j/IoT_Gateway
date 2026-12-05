@@ -1092,9 +1092,9 @@ func (h *WebSocketHandler) calculateLocationDerivedValues(data map[string]interf
 	lng := toFloat64(value["longitude"])
 
 	derived := map[string]interface{}{
-		"display_value": fmt.Sprintf("%.6f,%.6f", lat, lng),
-		"summary":       fmt.Sprintf("GPS (%.4f, %.4f)", lat, lng),
-		"coordinate":    fmt.Sprintf("%.6f,%.6f", lat, lng),
+		"display_value": fmt.Sprintf("%.2f,%.2f", lat, lng),
+		"summary":       fmt.Sprintf("GPS (%.2f, %.2f)", lat, lng),
+		"coordinate":    fmt.Sprintf("%.2f,%.2f", lat, lng),
 	}
 
 	if speed := toFloat64(value["speed"]); speed > 0 {

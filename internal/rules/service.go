@@ -1475,14 +1475,22 @@ func (h *BuiltinAlertHandler) parseMessageTemplate(templateStr string, point mod
 	return message
 }
 
-// displayValue 告警文字里的数值：去掉浮点误差带来的长尾数（90.60000000000001 → 90.6），整数值不变
+// displayValue 告警文字里的数值最多保留 2 位小数（只影响文字，告警的 value 字段仍是原值）
 func displayValue(v interface{}) string {
-	if f, ok := v.(float64); ok && f != math.Trunc(f) {
-		if rounded, err := strconv.ParseFloat(strconv.FormatFloat(f, 'g', 12, 64), 64); err == nil {
-			v = rounded
-		}
+	switch f := v.(type) {
+	case float64:
+		v = round2(f)
+	case float32:
+		v = round2(float64(f))
 	}
 	return fmt.Sprintf("%v", v)
+}
+
+func round2(f float64) float64 {
+	if f == math.Trunc(f) || math.IsNaN(f) {
+		return f
+	}
+	return math.Round(f*100)/100 + 0 // + 0 把 -0 变成 0
 }
 
 // replaceNestedValuePaths 处理嵌套值路径的替换，支持{{.value.field}}格式

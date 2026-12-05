@@ -41,7 +41,9 @@ mkdirSync(buildDir, { recursive: true });
 for (const src of TEST_SOURCES) {
   const file = path.join(root, src);
   const out = path.join(buildDir, path.basename(src).replace(/\.ts$/, '.mjs'));
-  writeFileSync(out, transpile(readFileSync(file, 'utf8'), file));
+  // 测试源文件之间的相对导入指向转译结果
+  const code = transpile(readFileSync(file, 'utf8'), file).replace(/(from\s+['"]\.\/[\w-]+)(['"])/g, '$1.mjs$2');
+  writeFileSync(out, code);
 }
 
 const testDir = path.join(root, 'tests');

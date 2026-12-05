@@ -1,3 +1,5 @@
+import { round2, roundReplacer } from './format';
+
 // 历史数据页使用的纯函数（可在 node:test 中单独测试）
 
 export type Agg = 'avg' | 'min' | 'max' | 'last' | 'lttb';
@@ -58,12 +60,12 @@ export function formatPointValue(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'object') {
     try {
-      return JSON.stringify(v);
+      return JSON.stringify(v, roundReplacer);
     } catch {
       return String(v);
     }
   }
-  return String(v);
+  return String(typeof v === 'number' ? round2(v) : v);
 }
 
 export interface SinkStateInfo {

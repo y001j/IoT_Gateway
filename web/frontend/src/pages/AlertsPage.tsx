@@ -49,7 +49,7 @@ import type {
 
 import { asHttpError, errorMessage } from '../utils/errors';
 import { alertTarget } from '../utils/alertStats';
-import { formatValue } from '../utils/format';
+import { formatValue, roundReplacer } from '../utils/format';
 import { channelConfigTemplate, channelRequest, minLevelText, notificationRecords, LEVEL_LABELS, type ChannelFormValues } from '../utils/channels';
 // Constants that were imported as types
 const ALERT_LEVELS = [
@@ -1356,7 +1356,7 @@ export const AlertsPage: React.FC = () => {
                   overflow: 'auto',
                   maxHeight: '200px'
                 }}>
-                  {JSON.stringify(selectedAlert.data, null, 2)}
+                  {JSON.stringify(selectedAlert.data, roundReplacer, 2)}
                 </pre>
               </Card>
             )}

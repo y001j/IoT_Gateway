@@ -5,7 +5,9 @@ import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import { controlService, type ControlRecord, type DeviceIdentity } from '../../services/controlService';
 import { errorMessage } from '../../utils/errors';
-import { formatPointValue } from '../../utils/history';
+
+// 写入记录是审计依据，保留原值，不做小数位处理
+const exactValue = (v: unknown) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
 import { commandStates, localTime, sources } from './deviceDisplay';
 
 const columns: ColumnsType<ControlRecord> = [
@@ -17,10 +19,10 @@ const columns: ColumnsType<ControlRecord> = [
     <span>{sources[r.actor.source] ?? r.actor.source}</span>
     <Typography.Text type="secondary">{r.actor.username || r.actor.rule_name || r.actor.rule_id}</Typography.Text>
   </Space> },
-  { title: '请求值', width: 110, render: (_, r) => <span className="device-value">{r.value_text ?? (r.value === '' ? '（空字符串）' : formatPointValue(r.value) || '—')}</span> },
+  { title: '请求值', width: 110, render: (_, r) => <span className="device-value">{r.value_text ?? (r.value === '' ? '（空字符串）' : exactValue(r.value) || '—')}</span> },
   { title: '结果', width: 235, render: (_, r) => <Space direction="vertical" size={2}>
     <Tag color={commandStates[r.status].color}>{commandStates[r.status].label}</Tag>
-    {r.read_at && <Typography.Text type="secondary">读回 {formatPointValue(r.read_value) || '—'} · {localTime(r.read_at)}</Typography.Text>}
+    {r.read_at && <Typography.Text type="secondary">读回 {exactValue(r.read_value) || '—'} · {localTime(r.read_at)}</Typography.Text>}
     {(r.error || r.detail) && <Typography.Text type="secondary">{[r.error, r.detail].filter(Boolean).join('。')}</Typography.Text>}
   </Space> },
 ];

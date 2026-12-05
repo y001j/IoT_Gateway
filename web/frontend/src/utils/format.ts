@@ -16,11 +16,19 @@ export function parseGoDuration(text: string): number {
   return total;
 }
 
-// 显示测点值：去掉浮点误差带来的长尾数（90.60000000000001 → 90.6），整数原样保留
+// 界面上的数值最多保留 2 位小数（只影响显示）；整数原样保留，不补零
+export function round2(n: number): number {
+  if (!Number.isFinite(n) || Number.isInteger(n)) return n;
+  return Math.round(n * 100) / 100 + 0; // + 0 把 -0 变成 0
+}
+
+// JSON.stringify 的 replacer：嵌套对象里的数值同样处理
+export function roundReplacer(_key: string, v: unknown): unknown {
+  return typeof v === 'number' ? round2(v) : v;
+}
+
 export function formatValue(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    typeof v === 'number' && !Number.isInteger(v) ? Number(v.toPrecision(12)) : v
-  ) ?? '';
+  return JSON.stringify(value, roundReplacer) ?? '';
 }
 
 export function formatUptime(seconds: number): string {

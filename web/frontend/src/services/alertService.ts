@@ -1,3 +1,4 @@
+import { roundReplacer } from '../utils/format';
 import api from './api';
 import { normalizeChannel } from '../utils/channels';
 import type {
@@ -267,7 +268,7 @@ class AlertService {
 
   formatAlertData(data: Record<string, unknown>): string {
     try {
-      return JSON.stringify(data, null, 2);
+      return JSON.stringify(data, roundReplacer, 2);
     } catch {
       return String(data);
     }
