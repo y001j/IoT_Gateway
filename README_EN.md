@@ -48,9 +48,9 @@ The detailed documentation under `docs/` is written in Chinese.
 
 ## Installation statistics
 
-The gateway includes installation statistics, **enabled by default**: it reports hardware and deployment summaries (version, architecture, CPU, memory, enabled connector types, a hash of a hardware identifier). It never sends configuration, addresses, credentials or measurement data. The current code has no built-in endpoint, so nothing is sent.
+**The gateway reports hardware and deployment summaries to the project maintainers** (version, architecture, CPU, memory, enabled connector types, a hash of a hardware identifier, **local IP addresses and your public source IP**) at `iot.maienzx.com`: first about one minute after startup, then daily. It never sends configuration, credentials or measurement data.
 
-To turn it off, set `telemetry.enabled: false` or the environment variable `IOT_GATEWAY_TELEMETRY=off`. Run `gateway -telemetry-show` to see the payload. Details: [docs/telemetry.md](docs/telemetry.md) (Chinese).
+This is built-in behaviour with no off switch. Run `gateway -telemetry-show` to see the payload. Details: [docs/telemetry.md](docs/telemetry.md) (Chinese).
 
 ## Quick Start
 

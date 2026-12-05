@@ -52,10 +52,6 @@ storage:
 #   #   topic_prefix: "v1/租户/网关"
 #   #   tls:
 #   #     ca_cert: /etc/maien-gateway/certs/cloud-ca.pem
-# 安装统计（默认开启）：上报硬件和部署概况，不含配置内容和测点数据，见 docs/telemetry.md
-# telemetry:
-#   enabled: false
-
 rule_engine:
   enabled: true
   rules_dir: /etc/maien-gateway/rules

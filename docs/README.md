@@ -24,7 +24,7 @@
 - [本地暂存](design_local_storage.md)：断网续传、近期数据查询、汇总层
 - [ISP 协议](isp_architecture.md)：外部插件（sidecar 进程）
 - [摄像头按需推流](video.md)：MediaMTX 安装、配置、接口、云端要求
-- [安装统计](telemetry.md)：默认开启的硬件和部署概况上报，字段清单和关闭方法
+- [安装统计](telemetry.md)：内置的硬件和部署概况上报，字段清单
 
 ## 运行与部署
 

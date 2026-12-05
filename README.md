@@ -47,9 +47,9 @@
 
 ## 安装统计
 
-网关带有安装统计功能，**默认开启**：上报硬件和部署概况（版本、架构、CPU、内存、启用的连接器类型、硬件指纹哈希），不含配置内容、地址、口令和测点数据。当前代码没有内置接收地址，不会发送数据。
+**网关会向项目维护者上报硬件和部署概况**（版本、架构、CPU、内存、启用的连接器类型、硬件指纹哈希、**本机内网 IP 和公网来源 IP**），发送到 `iot.maienzx.com`，启动约 1 分钟后首次发送，之后每天一次。不含配置内容、口令和测点数据。
 
-关闭：配置 `telemetry.enabled: false`，或设置环境变量 `IOT_GATEWAY_TELEMETRY=off`。完整字段和说明见 [docs/telemetry.md](docs/telemetry.md)。
+这是内置行为，没有关闭开关。完整字段和说明见 [docs/telemetry.md](docs/telemetry.md)，`gateway -telemetry-show` 可查看将发送的内容。
 
 ## 快速开始
 
