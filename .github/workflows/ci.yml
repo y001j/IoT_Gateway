@@ -170,6 +170,8 @@ jobs:
       with:
         context: .
         platforms: linux/amd64,linux/arm64
+        build-args: |
+          VERSION=${{ steps.meta.outputs.version }}
         push: ${{ github.event_name == 'release' && env.DOCKERHUB_USER != '' }}
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
@@ -287,37 +289,25 @@ jobs:
 
     - name: Build binaries
       run: |
-        GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o iot-gateway-linux-amd64 ./cmd/gateway
-        GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o iot-gateway-linux-arm64 ./cmd/gateway
-        GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o iot-gateway-windows-amd64.exe ./cmd/gateway
-        GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o iot-gateway-darwin-amd64 ./cmd/gateway
-        GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o iot-gateway-darwin-arm64 ./cmd/gateway
+        # 版本号取自 tag（v2.0.0 -> 2.0.0），写入二进制
+        LDFLAGS="-s -w -X github.com/y001j/iot-gateway/internal/core.BuildVersion=${GITHUB_REF_NAME#v}"
+        for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+          os=${target%/*}; arch=${target#*/}; ext=""
+          if [ "$os" = windows ]; then ext=.exe; fi
+          GOOS=$os GOARCH=$arch go build -ldflags="$LDFLAGS" -o "iot-gateway-$os-$arch$ext" ./cmd/gateway
+        done
+        ./iot-gateway-linux-amd64 -version
 
     - name: Create checksums
       run: |
         sha256sum iot-gateway-* > checksums.txt
 
+    # 不设置 body：保留创建 release 时手写的发布说明
     - name: Upload Release Assets
       uses: softprops/action-gh-release@v1
       with:
         files: |
           iot-gateway-*
           checksums.txt
-        body: |
-          ## 🚀 IoT Gateway Release ${{ github.ref_name }}
-          
-          ### 📦 Assets
-          - `iot-gateway-linux-amd64`: Linux x64
-          - `iot-gateway-linux-arm64`: Linux ARM64
-          - `iot-gateway-windows-amd64.exe`: Windows x64
-          - `iot-gateway-darwin-amd64`: macOS Intel
-          - `iot-gateway-darwin-arm64`: macOS Apple Silicon
-          
-          ### 🔒 Verification
-          ```bash
-          sha256sum -c checksums.txt
-          ```
-          
-          See [CHANGELOG.md](CHANGELOG.md) for details.
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

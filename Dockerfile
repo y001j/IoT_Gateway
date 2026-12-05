@@ -40,7 +40,10 @@ COPY --from=frontend-builder /app/frontend/dist ./web/frontend/dist
 
 # 构建应用
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o gateway ./cmd/gateway
+ARG VERSION=development
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build \
+    -ldflags "-X github.com/y001j/iot-gateway/internal/core.BuildVersion=$VERSION" \
+    -o gateway ./cmd/gateway
 
 # 阶段3: 运行环境
 FROM alpine:latest
