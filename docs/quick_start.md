@@ -157,6 +157,27 @@ go run ./cmd/tools/southbound-sim
 
 在 `northbound.sinks` 中添加连接器：`influxdb`、`redis`、`mqtt`、`jetstream`、`websocket`、`console`。默认只接收原始采集数据；要接收规则结果或告警，在连接器上配置 `subscriptions`，见 [NATS 消息总线](nats_architecture.md#3-连接器订阅)。需要断网续传时开启 `storage.enabled` 并在连接器上设置 `buffer.enabled`。
 
+### MQTT 连接器使用 TLS
+
+`mqtt` 连接器的 broker 使用 `ssl://`（或 `tls://`、`mqtts://`、`wss://`）地址即为加密连接。服务器证书由公共 CA 签发时不需要其他配置，使用系统根证书校验。自建 CA 或要求客户端证书时配置 `tls`：
+
+```yaml
+params:
+  broker: "ssl://cloud.example.com:8883"
+  client_id: "gw01"
+  qos: 1
+  topic_tpl: "iot/%s/%s"
+  tls:
+    ca_cert: "./certs/ca.pem"          # 指定后只信任这个 CA
+    client_cert: "./certs/client.pem"  # 可选，与 client_key 成对
+    client_key: "./certs/client.key"
+```
+
+- 证书路径相对于网关的工作目录；broker 地址中的主机名或 IP 必须写在服务器证书里。
+- 配置了 `tls` 但 broker 是 `tcp://` 时连接器初始化失败，避免误以为已加密。
+- `skip_verify: true` 关闭服务器证书校验，只用于测试。
+- 连接不上时查看日志中的"MQTT TLS握手失败"。
+
 ## 8. 常见问题
 
 - **4222 端口被占用**：本机已有 NATS 时网关会直接连接它（同一台机器上运行多个网关会共用这个 NATS）；端口被其他程序占用时改用 14222。
