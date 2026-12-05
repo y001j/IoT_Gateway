@@ -221,6 +221,8 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 				Trace:      false,
 				NoLog:      false,
 				LogFile:    "", // 留空表示使用标准输出
+				// 信号由网关处理。内嵌服务器自己也响应时会与停机流程同时关闭它，导致 panic
+				NoSigs: true,
 			}
 			if storageCfg.Enabled {
 				// 限制 JetStream 总磁盘占用；刷盘间隔决定掉电时最多丢失的数据窗口
@@ -346,6 +348,7 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		store, err := storage.New(nc, storageCfg)
 		if err != nil {
 			log.Error().Err(err).Msg("本地暂存不可用，开启缓冲的连接器将退回直连模式")
+			pluginManager.SetStoreFailed()
 		} else {
 			rt.Store = store
 			pluginManager.SetStore(store)

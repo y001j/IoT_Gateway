@@ -109,7 +109,7 @@ func TestDeploymentContainsOnlyTypesAndCounts(t *testing.T) {
 gateway: {name: secret-site, mqtt: {enabled: true, password: hunter2}}
 southbound:
   adapters:
-    - {name: boiler-room, type: modbus, config: {host: 10.1.2.3}}
+    - {name: boiler-room, type: modbus, config: {host: 203.0.113.77}}
     - {name: off, type: opcua, enabled: false}
     - {name: x, type: acme-private-protocol, enabled: true}
 northbound:
@@ -125,7 +125,7 @@ rule_engine: {enabled: true}
 		t.Fatal(err)
 	}
 	hostname, _ := os.Hostname()
-	for _, secret := range []string{"secret-site", "hunter2", "boiler-room", "10.1.2.3", "acme-private", hostname} {
+	for _, secret := range []string{"secret-site", "hunter2", "boiler-room", "203.0.113.77", "acme-private", hostname} {
 		if secret != "" && strings.Contains(string(data), secret) {
 			t.Errorf("上报内容包含 %q: %s", secret, data)
 		}

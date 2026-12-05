@@ -14,7 +14,7 @@ gateway -config config.yaml      # 唯一的命令行参数，默认 config.yaml
    - `gateway.nats_url: "embedded"`：先检查 4222 端口上是否已有 NATS，有则直接连接（同一台机器上的多个网关会共用它，此时不启动内嵌 MQTT）；没有则启动内嵌 NATS + JetStream（端口被其他程序占用时改用 14222，数据目录 `storage.store_dir`，默认 `./data/jetstream`）。开启 `gateway.mqtt.enabled` 时同一个服务器还监听 MQTT。
    - 其他值：作为外部 NATS 地址连接。
    - 连接参数在 `natsOptions()`：断线无限重连；异步错误（例如慢消费者丢消息）计数并反映到 `/health`。
-4. 创建 JetStream 上下文；开启 `storage.enabled` 时创建本地暂存（`IOT_RAW` 流，可选 `IOT_ROLLUP` 汇总层）。
+4. 创建 JetStream 上下文；`storage.enabled`（默认开启）时创建本地暂存（`IOT_RAW` 流，可选 `IOT_ROLLUP` 汇总层）。
 5. 创建插件管理器（`internal/plugin`），按 `southbound.adapters`、`northbound.sinks` 初始化实例。
 6. `rule_engine.enabled` 时创建规则引擎：注册 filter/transform/forward/aggregate 处理器（alert、write 由规则引擎内置），`SetPointWriter(插件管理器)` 让写入动作能写设备。
 7. `web_ui.enabled` 时创建 Web 服务（`internal/core/webservice.go` → `internal/web`，默认端口 8081）。

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -97,7 +98,10 @@ type Manager struct {
 	store         *storage.Store
 	bufferConfigs map[string]storage.BufferConfig
 	runners       map[string]*storage.SinkRunner
-	bufferOpMu    sync.Mutex
+	storeFailed   bool
+	// directSinks 应当缓冲但只能直连的连接器及原因（受 dispMu 保护）
+	directSinks map[string]string
+	bufferOpMu  sync.Mutex
 
 	// 数据管道参数
 	batchSize     int
@@ -289,9 +293,7 @@ func (m *Manager) initSinks() error {
 		}
 
 		// 记录缓冲（断网续传）配置
-		if bc := storage.ParseBufferConfig(sinkMap["buffer"]); bc.Enabled {
-			m.bufferConfigs[name] = bc
-		}
+		m.setBufferConfig(name, sinkType, sinkMap["buffer"])
 
 		// 保存已初始化的连接器
 		m.sinks[name] = sink
@@ -430,6 +432,18 @@ func (m *Manager) dispatchBatch(points []model.Point) int64 {
 	return publishedBytes
 }
 
+// SetStoreFailed 本地暂存已开启但初始化失败：默认缓冲的连接器也要报告直连降级（在 Start 之前调用）
+func (m *Manager) SetStoreFailed() { m.storeFailed = true }
+
+// setBufferConfig 记录连接器的缓冲配置（未开启时清除旧值，避免改配置后沿用）
+func (m *Manager) setBufferConfig(name, sinkType string, raw interface{}) {
+	if bc := storage.SinkBufferConfig(sinkType, raw); bc.Enabled {
+		m.bufferConfigs[name] = bc
+	} else {
+		delete(m.bufferConfigs, name)
+	}
+}
+
 // SetStore 设置本地暂存服务（必须在 Start 之前调用）
 func (m *Manager) SetStore(store *storage.Store) {
 	m.store = store
@@ -457,14 +471,19 @@ func (m *Manager) attachSink(name string, sink northbound.Sink) {
 		}
 	}
 	if !routing.Raw {
-		if bc, ok := m.bufferConfigs[name]; ok && bc.Enabled {
+		if bc, ok := m.bufferConfigs[name]; ok && bc.Enabled && !bc.Implicit {
 			log.Warn().Str("sink", name).Msg("buffer 只对原始数据（iot.data.>）生效，该连接器没有订阅原始数据，buffer 不起作用")
 		}
 		return
 	}
+	m.setDirectSink(name, "")
 	if bc, ok := m.bufferConfigs[name]; ok && bc.Enabled {
 		if m.store == nil {
-			log.Warn().Str("sink", name).Msg("连接器配置了 buffer，但本地暂存未启用（storage.enabled），退回直连模式")
+			// 使用者关闭了本地暂存时，默认缓冲的连接器直连是预期行为
+			if !bc.Implicit || m.storeFailed {
+				m.setDirectSink(name, "本地暂存未启用")
+				log.Warn().Str("sink", name).Msg("连接器需要缓冲，但本地暂存不可用（storage.enabled），退回直连模式")
+			}
 		} else {
 			ctx := m.ctx
 			if ctx == nil {
@@ -480,14 +499,37 @@ func (m *Manager) attachSink(name string, sink northbound.Sink) {
 				m.dispMu.Unlock()
 				return
 			}
+			m.setDirectSink(name, "缓冲启动失败，原因见日志")
 			log.Error().Err(err).Str("sink", name).Msg("启动缓冲运行器失败，退回直连模式")
 		}
 	}
 	m.addDispatcher(name, target)
 }
 
+// setDirectSink 记录或清除（reason 为空）连接器的直连降级状态
+func (m *Manager) setDirectSink(name, reason string) {
+	m.dispMu.Lock()
+	defer m.dispMu.Unlock()
+	if reason == "" {
+		delete(m.directSinks, name)
+		return
+	}
+	if m.directSinks == nil {
+		m.directSinks = make(map[string]string)
+	}
+	m.directSinks[name] = reason
+}
+
+// DirectModeSinks 返回配置了缓冲却在直连模式运行（断网期间数据会丢）的连接器及原因
+func (m *Manager) DirectModeSinks() map[string]string {
+	m.dispMu.RLock()
+	defer m.dispMu.RUnlock()
+	return maps.Clone(m.directSinks)
+}
+
 // detachSink 停止连接器的分发器或缓冲运行器
 func (m *Manager) detachSink(name string) {
+	m.setDirectSink(name, "")
 	m.removeFeed(name)
 	m.removeDispatcher(name)
 	m.dispMu.Lock()
@@ -1280,9 +1322,7 @@ func (m *Manager) startBuiltinSink(name string) error {
 	if natsAwareSink, ok := sink.(northbound.NATSAwareSink); ok {
 		natsAwareSink.SetNATSConnection(m.bus)
 	}
-	if bc := storage.ParseBufferConfig(cfgMap["buffer"]); bc.Enabled {
-		m.bufferConfigs[name] = bc
-	}
+	m.setBufferConfig(name, sinkType, cfgMap["buffer"])
 
 	if err := sink.Start(m.ctx); err != nil {
 		return fmt.Errorf("failed to start builtin sink '%s': %w", name, err)

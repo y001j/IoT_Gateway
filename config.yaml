@@ -38,11 +38,11 @@ gateway:
     max_retries: 3                   # 最大重试次数
 
 # 本地暂存（断网续传），设计见 docs/design_local_storage.md
-# 开启后所有采集数据写入内嵌 JetStream 持久化流；在连接器配置中设置 buffer.enabled: true 的连接器
+# 默认开启（不写本段也开启）。所有采集数据写入内嵌 JetStream 持久化流；缓冲的连接器（mqtt、influxdb 默认开启，设 buffer.enabled: false 关闭；其他类型需显式开启）
 # 在目标不可用时数据保留在本地磁盘，恢复后按原顺序补发，网关重启后从断点继续。
 # 状态查看：GET http://<网关>:8080/storage；Web 界面"历史数据"页可查询近期数据（/api/v1/data/*）
 storage:
-  enabled: false
+  enabled: true
   store_dir: "./data/jetstream"
   max_disk: "4GB"            # JetStream 总磁盘上限
   sync_interval: "10s"       # 刷盘间隔：掉电时最多丢失这段时间内的数据
