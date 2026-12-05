@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -1452,7 +1453,7 @@ func (h *BuiltinAlertHandler) parseMessageTemplate(templateStr string, point mod
 		"{{.RuleID}}":    rule.ID,
 		"{{.DeviceID}}":  point.DeviceID,
 		"{{.Key}}":       point.Key,
-		"{{.Value}}":     fmt.Sprintf("%v", point.Value),
+		"{{.Value}}":     displayValue(point.Value),
 		"{{.Type}}":      string(point.Type),
 		"{{.Timestamp}}": point.Timestamp.Format("2006-01-02 15:04:05"),
 	}
@@ -1474,6 +1475,16 @@ func (h *BuiltinAlertHandler) parseMessageTemplate(templateStr string, point mod
 	return message
 }
 
+// displayValue 告警文字里的数值：去掉浮点误差带来的长尾数（90.60000000000001 → 90.6），整数值不变
+func displayValue(v interface{}) string {
+	if f, ok := v.(float64); ok && f != math.Trunc(f) {
+		if rounded, err := strconv.ParseFloat(strconv.FormatFloat(f, 'g', 12, 64), 64); err == nil {
+			v = rounded
+		}
+	}
+	return fmt.Sprintf("%v", v)
+}
+
 // replaceNestedValuePaths 处理嵌套值路径的替换，支持{{.value.field}}格式
 func (h *BuiltinAlertHandler) replaceNestedValuePaths(message string, value interface{}) string {
 	// 使用正则表达式匹配 {{.value.xxx}} 模式
@@ -1491,7 +1502,7 @@ func (h *BuiltinAlertHandler) replaceNestedValuePaths(message string, value inte
 		// 尝试从value中提取字段值
 		fieldValue := h.extractFieldFromValue(value, fieldPath)
 		if fieldValue != nil {
-			message = strings.ReplaceAll(message, placeholder, fmt.Sprintf("%v", fieldValue))
+			message = strings.ReplaceAll(message, placeholder, displayValue(fieldValue))
 		}
 	}
 
@@ -1901,7 +1912,7 @@ func (h *BuiltinAlertHandler) sendSMSAlert(ctx context.Context, alert *Alert, co
 // alertTemplate 替换邮件主题中的变量
 func alertTemplate(tpl string, a *Alert) string {
 	return strings.NewReplacer("{{.Level}}", a.Level, "{{.RuleName}}", a.RuleName, "{{.RuleID}}", a.RuleID,
-		"{{.DeviceID}}", a.DeviceID, "{{.Key}}", a.Key, "{{.Message}}", a.Message, "{{.Value}}", fmt.Sprint(a.Value)).Replace(tpl)
+		"{{.DeviceID}}", a.DeviceID, "{{.Key}}", a.Key, "{{.Message}}", a.Message, "{{.Value}}", displayValue(a.Value)).Replace(tpl)
 }
 
 func alertEmailBody(a *Alert) string {

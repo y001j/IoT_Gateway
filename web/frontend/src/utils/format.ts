@@ -16,6 +16,13 @@ export function parseGoDuration(text: string): number {
   return total;
 }
 
+// 显示测点值：去掉浮点误差带来的长尾数（90.60000000000001 → 90.6），整数原样保留
+export function formatValue(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === 'number' && !Number.isInteger(v) ? Number(v.toPrecision(12)) : v
+  ) ?? '';
+}
+
 export function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
     seconds = 0;

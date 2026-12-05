@@ -47,3 +47,12 @@ test('parseGoDuration', async () => {
   assert.equal(parseGoDuration('500ms'), 0.5);
   assert.equal(parseGoDuration(''), 0);
 });
+
+test('formatValue', async () => {
+  const { formatValue } = await import('../.test-build/format.mjs');
+  assert.equal(formatValue(90.60000000000001), '90.6');
+  assert.equal(formatValue(1234567890123456), '1234567890123456');
+  assert.equal(formatValue({ x: 0.1 + 0.2 }), '{"x":0.3}');
+  assert.equal(formatValue('ok'), '"ok"');
+  assert.equal(formatValue(0), '0');
+});

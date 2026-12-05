@@ -49,6 +49,7 @@ import type {
 
 import { asHttpError, errorMessage } from '../utils/errors';
 import { alertTarget } from '../utils/alertStats';
+import { formatValue } from '../utils/format';
 import { channelConfigTemplate, channelRequest, minLevelText, notificationRecords, LEVEL_LABELS, type ChannelFormValues } from '../utils/channels';
 // Constants that were imported as types
 const ALERT_LEVELS = [
@@ -433,11 +434,10 @@ export const AlertsPage: React.FC = () => {
       title: '标题',
       dataIndex: 'title',
       key: 'title',
-      ellipsis: true,
       render: (title: string, record: Alert) => (
         <Button
           type="link"
-          style={{ padding: 0, height: 'auto', fontWeight: 'normal' }}
+          style={{ padding: 0, height: 'auto', fontWeight: 'normal', whiteSpace: 'normal', textAlign: 'left', wordBreak: 'break-word' }}
           onClick={() => handleShowAlertDetail(record)}
         >
           {title}
@@ -514,7 +514,7 @@ export const AlertsPage: React.FC = () => {
           )}
           {target.value !== undefined && (
             <div style={{ fontSize: '12px', color: '#666' }}>
-              值: {JSON.stringify(target.value)}
+              值: {formatValue(target.value)}
             </div>
           )}
         </div>
@@ -1266,7 +1266,7 @@ export const AlertsPage: React.FC = () => {
                   {selectedTarget.value !== undefined && (
                     <Col xs={24} sm={8}>
                       <Text strong>触发值: </Text>
-                      <Text code>{JSON.stringify(selectedTarget.value)}</Text>
+                      <Text code>{formatValue(selectedTarget.value)}</Text>
                     </Col>
                   )}
                 </Row>

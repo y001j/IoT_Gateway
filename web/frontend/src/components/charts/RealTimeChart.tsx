@@ -189,7 +189,8 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
       },
       xAxis: {
         type: 'time',
-        name: xAxisLabel,
+        // 图例占用底部时不显示时间轴标题，否则两者重叠（刻度本身就是时间）
+        name: showLegend ? undefined : xAxisLabel,
         nameLocation: 'middle',
         nameGap: 25,
         axisLine: {
