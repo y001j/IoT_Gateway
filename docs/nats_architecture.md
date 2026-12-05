@@ -64,7 +64,7 @@ northbound:
     - name: influx_main
       type: influxdb
       params: { ... }
-      # 默认只有 iot.data.>（原始采集数据，由管道直接分发，支持 buffer 断网续传）
+      # 默认只有 iot.data.>（原始采集数据，由管道直接分发，支持断网续传，mqtt、influxdb 默认开启）
       subscriptions:
         - "iot.data.>"
         - "iot.rules.aggregate.>"                        # 聚合结果（data_type 自动为 rule）
