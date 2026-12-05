@@ -157,6 +157,39 @@ func TestBufferedSinkResumesAfterRestart(t *testing.T) {
 	assertSequence(t, sink.values(), 35) // 已确认的数据不重复
 }
 
+// 修改批次大小、超时、起点或主题后重启，应沿用原游标位置继续补发
+func TestBufferedSinkKeepsPositionAfterConfigChange(t *testing.T) {
+	_, nc := testutil.StartNATS(t)
+	store := newStore(t, nc, nil)
+	sink := &flakySink{}
+	r, err := store.StartSinkRunner(context.Background(), "cloud", sink, fastCfg())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishPoints(t, nc, 0, 20)
+	testutil.WaitFor(t, 5*time.Second, func() bool { return len(sink.values()) == 20 }, "首批")
+	r.Stop()
+	publishPoints(t, nc, 20, 100) // 停机期间的数据
+
+	cfg := fastCfg()
+	cfg.BatchSize = 37
+	cfg.WriteTimeout = 3 * time.Second
+	cfg.StartFrom = "all"
+	cfg.Subject = "iot.data.*.*"
+	r2, err := store.StartSinkRunner(context.Background(), "cloud", sink, cfg)
+	if err != nil {
+		t.Fatalf("改配置后应能复用游标: %v", err)
+	}
+	defer r2.Stop()
+	testutil.WaitFor(t, 5*time.Second, func() bool { return len(sink.values()) >= 100 }, "补发")
+	time.Sleep(200 * time.Millisecond)
+	assertSequence(t, sink.values(), 100) // 不重复、不遗漏
+	info, err := store.js.ConsumerInfo(store.cfg.Stream, "sink_cloud")
+	if err != nil || info.Config.MaxAckPending != 37 || info.Config.AckWait != 13*time.Second || info.Config.FilterSubject != "iot.data.*.*" {
+		t.Fatalf("游标配置未更新: %+v %v", info.Config, err)
+	}
+}
+
 func TestBufferedSinkHealthGatingAndLossAccounting(t *testing.T) {
 	_, nc := testutil.StartNATS(t)
 	store := newStore(t, nc, func(c *Config) { c.MaxMsgs = 10 })

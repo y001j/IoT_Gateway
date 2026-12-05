@@ -207,7 +207,7 @@ northbound:
       buffer:
         enabled: true
         subjects: ["iot.data.>"]   # 可以只缓冲一部分，例如 ["iot.data.plc1.>"]
-        start_from: "new"          # new | all：首次创建游标时从哪里开始
+        start_from: "new"          # new | all：首次创建游标时从哪里开始（游标已存在时忽略；修改其他缓冲参数保留读取位置）
         batch_size: 500
         max_wait: "1s"
         write_timeout: "10s"

@@ -169,28 +169,61 @@ func DurableName(sinkName string) string {
 	return b.String()
 }
 
+// reconcileConsumer 已有游标时按当前配置更新可调整的项（批次大小、确认超时、主题过滤）。
+// 订阅时带着与游标不一致的配置会直接失败，连接器会因此失去断网续传
+func (s *Store) reconcileConsumer(durable, subject string, batchSize int, ackWait time.Duration) (bool, error) {
+	info, err := s.js.ConsumerInfo(s.cfg.Stream, durable)
+	if errors.Is(err, nats.ErrConsumerNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	want := info.Config
+	if want.MaxAckPending == batchSize && want.AckWait == ackWait && want.FilterSubject == subject {
+		return true, nil
+	}
+	want.MaxAckPending, want.AckWait, want.FilterSubject = batchSize, ackWait, subject
+	if _, err := s.js.UpdateConsumer(s.cfg.Stream, &want); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // StartSinkRunner 为 Sink 创建（或复用）持久消费者并启动运行器
 func (s *Store) StartSinkRunner(ctx context.Context, name string, sink northbound.Sink, cfg BufferConfig) (*SinkRunner, error) {
 	cfg.applyDefaults()
 	durable := DurableName(name)
-	opts := []nats.SubOpt{
-		nats.BindStream(s.cfg.Stream),
-		nats.ManualAck(),
-		// AckAll：每批只同步确认最后一条消息。逐条异步确认时，下一次拉取可能早于服务端处理确认，
-		// 在途消息数仍为上限而拿不到任何消息，只能等到拉取超时（实测吞吐仅约 3000 点/秒）。
-		nats.AckAll(),
-		// 同一时刻只有一批在途，保证严格按顺序写入
-		nats.MaxAckPending(cfg.BatchSize),
-		nats.AckWait(cfg.WriteTimeout + 10*time.Second),
-		nats.MaxDeliver(-1),
+	// 确认超时要长于单批写入超时，避免写入中的批次被重投
+	ackWait := cfg.WriteTimeout + 10*time.Second
+	exists, err := s.reconcileConsumer(durable, cfg.Subject, cfg.BatchSize, ackWait)
+	if err != nil {
+		return nil, fmt.Errorf("更新缓冲消费者 %s 失败: %w", durable, err)
 	}
-	switch {
-	case strings.EqualFold(cfg.StartFrom, "all"):
-		opts = append(opts, nats.DeliverAll())
-	case strings.EqualFold(cfg.StartFrom, "time") && !cfg.StartTime.IsZero():
-		opts = append(opts, nats.StartTime(cfg.StartTime))
-	default:
-		opts = append(opts, nats.DeliverNew())
+	var opts []nats.SubOpt
+	if exists {
+		// 绑定已有游标，保留读取位置；start_from 只在首次创建时生效
+		opts = []nats.SubOpt{nats.Bind(s.cfg.Stream, durable), nats.ManualAck()}
+	} else {
+		opts = []nats.SubOpt{
+			nats.BindStream(s.cfg.Stream),
+			nats.ManualAck(),
+			// AckAll：每批只同步确认最后一条消息。逐条异步确认时，下一次拉取可能早于服务端处理确认，
+			// 在途消息数仍为上限而拿不到任何消息，只能等到拉取超时（实测吞吐仅约 3000 点/秒）。
+			nats.AckAll(),
+			// 同一时刻只有一批在途，保证严格按顺序写入
+			nats.MaxAckPending(cfg.BatchSize),
+			nats.AckWait(ackWait),
+			nats.MaxDeliver(-1),
+		}
+		switch {
+		case strings.EqualFold(cfg.StartFrom, "all"):
+			opts = append(opts, nats.DeliverAll())
+		case strings.EqualFold(cfg.StartFrom, "time") && !cfg.StartTime.IsZero():
+			opts = append(opts, nats.StartTime(cfg.StartTime))
+		default:
+			opts = append(opts, nats.DeliverNew())
+		}
 	}
 	sub, err := s.js.PullSubscribe(cfg.Subject, durable, opts...)
 	if err != nil {
