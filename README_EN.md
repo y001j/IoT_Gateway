@@ -46,6 +46,12 @@ The detailed documentation under `docs/` is written in Chinese.
 - Alerts persisted in SQLite, automatic notifications by level to email, SMS, DingTalk, Slack and webhooks, with a delivery record for each notification
 - JWT authentication, roles (viewer / operator / admin), login lockout
 
+## Installation statistics
+
+The gateway includes installation statistics, **enabled by default**: it reports hardware and deployment summaries (version, architecture, CPU, memory, enabled connector types, a hash of a hardware identifier). It never sends configuration, addresses, credentials or measurement data. The current code has no built-in endpoint, so nothing is sent.
+
+To turn it off, set `telemetry.enabled: false` or the environment variable `IOT_GATEWAY_TELEMETRY=off`. Run `gateway -telemetry-show` to see the payload. Details: [docs/telemetry.md](docs/telemetry.md) (Chinese).
+
 ## Quick Start
 
 Requires Go 1.24+ and Node.js 18+. No separate NATS installation is needed.
