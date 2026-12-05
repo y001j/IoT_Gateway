@@ -22,10 +22,16 @@ func TestControlSinkBufferAndFallback(t *testing.T) {
 	if len(m.GetBufferStats()) != 0 {
 		t.Fatal("store 为空时不应创建缓冲运行器")
 	}
+	if got := m.DirectModeSinks(); got["fallback"] != "本地暂存未启用" {
+		t.Fatalf("应记录直连降级: %v", got)
+	}
 	if err := m.ControlSinkBuffer("fallback", "pause", time.Time{}); !errors.Is(err, ErrSinkNotBuffered) {
 		t.Fatalf("未缓冲的连接器应返回 ErrSinkNotBuffered, got %v", err)
 	}
 	m.detachSink("fallback")
+	if got := m.DirectModeSinks(); len(got) != 0 {
+		t.Fatalf("移除连接器后应清除: %v", got)
+	}
 
 	cfg := storage.DefaultConfig()
 	cfg.MaxBytes, cfg.MaxDisk = 64<<20, 512<<20
@@ -76,6 +82,19 @@ func TestControlSinkBufferAndFallback(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	publish(10, 12)
 	testutil.WaitFor(t, 5*time.Second, func() bool { return sink.received() == 7 }, "跳过后新数据未写入")
+	// 缓冲运行器启动失败（主题非法）同样要能看到；重新挂载成功后清除
+	m.bufferConfigs["bad"] = storage.ParseBufferConfig(map[string]interface{}{"enabled": true, "subject": "iot..data"})
+	m.attachSink("bad", &fakeSink{name: "bad"})
+	if got := m.DirectModeSinks(); got["bad"] == "" {
+		t.Fatalf("启动失败应记录直连降级: %v", got)
+	}
+	m.bufferConfigs["bad"] = storage.ParseBufferConfig(map[string]interface{}{"enabled": true})
+	m.attachSink("bad", &fakeSink{name: "bad"})
+	defer m.detachSink("bad")
+	if got := m.DirectModeSinks(); len(got) != 0 {
+		t.Fatalf("恢复缓冲后应清除: %v", got)
+	}
+
 	// 重放全部 12 条
 	if err := m.ControlSinkBuffer("buf", "replay", time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)

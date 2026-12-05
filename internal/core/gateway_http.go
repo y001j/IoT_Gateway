@@ -3,8 +3,10 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,20 +112,28 @@ func (rt *Runtime) HealthStatus() HealthReport {
 		}
 	}
 
-	// 本地暂存：积压逼近保留上限、有数据在写入目标前被淘汰、数据目录所在磁盘快满时降级。
+	// 本地暂存：积压逼近保留上限、有数据在写入目标前被淘汰、数据目录所在磁盘快满时降级；
+	// 配置了缓冲的连接器退回直连模式时也降级（本地暂存整体不可用时同样要能看到）。
 	// 注意不按流的占用率判断：流是环形缓冲区，写满 max_bytes 是正常状态。
-	if rt.PluginMgr != nil && rt.PluginMgr.GetStore() != nil {
-		alerts, err := rt.PluginMgr.GetStore().Assess(rt.PluginMgr.GetBufferStats())
-		switch {
-		case err != nil:
-			set("storage", 1, "无法读取本地暂存状态: "+err.Error())
-		case len(alerts) > 0:
-			msgs := make([]string, 0, len(alerts))
+	if rt.PluginMgr != nil {
+		var msgs []string
+		direct := rt.PluginMgr.DirectModeSinks()
+		for _, name := range slices.Sorted(maps.Keys(direct)) {
+			msgs = append(msgs, fmt.Sprintf("连接器 %s 处于直连模式，断网期间数据会丢失（%s）", name, direct[name]))
+		}
+		store := rt.PluginMgr.GetStore()
+		if store != nil {
+			alerts, err := store.Assess(rt.PluginMgr.GetBufferStats())
+			if err != nil {
+				msgs = append(msgs, "无法读取本地暂存状态: "+err.Error())
+			}
 			for _, a := range alerts {
 				msgs = append(msgs, a.Message)
 			}
+		}
+		if len(msgs) > 0 {
 			set("storage", 1, strings.Join(msgs, "；"))
-		default:
+		} else if store != nil {
 			set("storage", 0, "")
 		}
 	}

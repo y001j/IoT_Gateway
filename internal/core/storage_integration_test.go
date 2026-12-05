@@ -217,3 +217,41 @@ web_ui:
 		t.Fatalf("查询结果应包含该序列的全部数据（至少 %d 条）: %v %+v", series[0].Messages, err, res)
 	}
 }
+
+// 配置了缓冲但本地暂存未启用时，/health 要能看出连接器在直连模式
+func TestHealthReportsDirectModeSink(t *testing.T) {
+	registerOutageSink()
+	srv, _ := testutil.StartNATS(t)
+	dir := t.TempDir()
+	cfg := fmt.Sprintf(`
+gateway:
+  log_level: error
+  nats_url: %q
+  http_port: %d
+  plugins_dir: %q
+northbound:
+  sinks:
+    - name: cloud
+      type: test_outage
+      enabled: true
+      buffer:
+        enabled: true
+`, srv.ClientURL(), freeTCPPort(t), filepath.Join(dir, "plugins"))
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Stop(context.Background())
+	report := rt.HealthStatus()
+	storage := report.Components["storage"]
+	if report.Status != "degraded" || storage.Status != "degraded" || !strings.Contains(storage.Message, "cloud 处于直连模式") {
+		t.Fatalf("%+v", report)
+	}
+}

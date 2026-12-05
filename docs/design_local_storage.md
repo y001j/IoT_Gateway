@@ -345,7 +345,7 @@ northbound:
 | `FilterSubjects` 支持多个主题 | 每个 Sink 支持一个过滤主题（`buffer.subject`，默认 `iot.data.>`） |
 | `replay_rate` 限制补发速率 | 已实现（`buffer.replay_rate`，点/秒）：每批写入成功后按速率推迟下一批，空闲期间不累积额度 |
 | 永久错误进入死信流 `IOT_DLQ` | 永久错误（`northbound.ErrPermanent`）的批次被丢弃并计入 `discarded_messages`，未单独建死信流，因此也没有死信查看/清空接口 |
-| 状态接口 `/api/v1/storage/status` | 已实现（需登录）；网关 8080 端口的 `GET /storage` 提供同样内容（含当前告警），并汇总到 `/health` 的 `storage` 组件（与告警条件一致） |
+| 状态接口 `/api/v1/storage/status` | 已实现（需登录）；网关 8080 端口的 `GET /storage` 提供同样内容（含当前告警），并汇总到 `/health` 的 `storage` 组件（与告警条件一致；配置了缓冲的连接器退回直连模式时也降级为 degraded 并列出名称） |
 
 已实现 `BatchWriter`（同步确认写入）的 Sink：InfluxDB（阻塞写入 API，4xx 视为永久错误）、Redis（Pipeline）、MQTT（QoS≥1 等待 broker 确认）。其他 Sink 开启缓冲时退回调用 `Publish`。
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -97,7 +98,9 @@ type Manager struct {
 	store         *storage.Store
 	bufferConfigs map[string]storage.BufferConfig
 	runners       map[string]*storage.SinkRunner
-	bufferOpMu    sync.Mutex
+	// directSinks 配置了缓冲但只能直连的连接器及原因（受 dispMu 保护）
+	directSinks map[string]string
+	bufferOpMu  sync.Mutex
 
 	// 数据管道参数
 	batchSize     int
@@ -462,8 +465,10 @@ func (m *Manager) attachSink(name string, sink northbound.Sink) {
 		}
 		return
 	}
+	m.setDirectSink(name, "")
 	if bc, ok := m.bufferConfigs[name]; ok && bc.Enabled {
 		if m.store == nil {
+			m.setDirectSink(name, "本地暂存未启用")
 			log.Warn().Str("sink", name).Msg("连接器配置了 buffer，但本地暂存未启用（storage.enabled），退回直连模式")
 		} else {
 			ctx := m.ctx
@@ -480,14 +485,37 @@ func (m *Manager) attachSink(name string, sink northbound.Sink) {
 				m.dispMu.Unlock()
 				return
 			}
+			m.setDirectSink(name, "缓冲启动失败，原因见日志")
 			log.Error().Err(err).Str("sink", name).Msg("启动缓冲运行器失败，退回直连模式")
 		}
 	}
 	m.addDispatcher(name, target)
 }
 
+// setDirectSink 记录或清除（reason 为空）连接器的直连降级状态
+func (m *Manager) setDirectSink(name, reason string) {
+	m.dispMu.Lock()
+	defer m.dispMu.Unlock()
+	if reason == "" {
+		delete(m.directSinks, name)
+		return
+	}
+	if m.directSinks == nil {
+		m.directSinks = make(map[string]string)
+	}
+	m.directSinks[name] = reason
+}
+
+// DirectModeSinks 返回配置了缓冲却在直连模式运行（断网期间数据会丢）的连接器及原因
+func (m *Manager) DirectModeSinks() map[string]string {
+	m.dispMu.RLock()
+	defer m.dispMu.RUnlock()
+	return maps.Clone(m.directSinks)
+}
+
 // detachSink 停止连接器的分发器或缓冲运行器
 func (m *Manager) detachSink(name string) {
+	m.setDirectSink(name, "")
 	m.removeFeed(name)
 	m.removeDispatcher(name)
 	m.dispMu.Lock()
