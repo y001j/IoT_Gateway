@@ -42,7 +42,14 @@ func main() {
 
 	cfgFile := flag.String("config", "config.yaml", "Path to config file")
 	version := flag.Bool("version", false, "Print the deployed gateway version")
+	showTelemetry := flag.Bool("telemetry-show", false, "Print what installation statistics would be reported, then exit")
 	flag.Parse()
+	if *showTelemetry {
+		if err := core.PrintTelemetry(os.Stdout, *cfgFile); err != nil {
+			log.Fatal().Err(err).Msg("telemetry")
+		}
+		return
+	}
 	if *version {
 		fmt.Println(core.BuildVersion)
 		return

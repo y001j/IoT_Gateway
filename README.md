@@ -45,6 +45,12 @@
 - 告警持久化（SQLite），按级别自动通知到邮件、短信、钉钉、Slack、Webhook，记录每次投递结果
 - 用户认证（JWT）、角色（viewer / operator / admin）、登录失败锁定
 
+## 安装统计
+
+网关带有安装统计功能，**默认开启**：上报硬件和部署概况（版本、架构、CPU、内存、启用的连接器类型、硬件指纹哈希），不含配置内容、地址、口令和测点数据。当前代码没有内置接收地址，不会发送数据。
+
+关闭：配置 `telemetry.enabled: false`，或设置环境变量 `IOT_GATEWAY_TELEMETRY=off`。完整字段和说明见 [docs/telemetry.md](docs/telemetry.md)。
+
 ## 快速开始
 
 需要 Go 1.24+、Node.js 18+，不需要单独安装 NATS。

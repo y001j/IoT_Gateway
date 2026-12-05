@@ -408,6 +408,9 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		}
 	}
 
+	// 安装统计（默认开启，可关闭；未配置接收地址时不上报，见 docs/telemetry.md）
+	rt.registerTelemetry(v)
+
 	// 注册Web服务（稍后在Start阶段获取规则管理器）
 	webOps := false // Web 端口是否提供运维接口
 	if v.GetBool("web_ui.enabled") {
