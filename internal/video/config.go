@@ -33,6 +33,7 @@ type Config struct {
 	MaxDuration     time.Duration `mapstructure:"max_duration"`
 	Target          Target        `mapstructure:"target"`
 	Cameras         []Camera      `mapstructure:"cameras"`
+	Control         Control       `mapstructure:"control"`
 }
 
 // Target 推流目标。固定在配置中，启动指令不能指定，避免画面被转发到别处
@@ -103,11 +104,14 @@ func (c *Config) normalize() error {
 		return fmt.Errorf("target.url 必须形如 rtmps://host:port[/前缀]，账号写在 username/password 中")
 	}
 	if c.Target.Fingerprint != "" {
-		fp := strings.ToLower(strings.ReplaceAll(c.Target.Fingerprint, ":", ""))
-		if b, err := hex.DecodeString(fp); err != nil || len(b) != 32 {
-			return fmt.Errorf("target.fingerprint 必须是证书的 SHA256 指纹（64 个十六进制字符）")
+		fp, err := normalizeFingerprint(c.Target.Fingerprint)
+		if err != nil {
+			return fmt.Errorf("target.fingerprint: %w", err)
 		}
 		c.Target.Fingerprint = fp
+	}
+	if err := c.Control.normalize(); err != nil {
+		return err
 	}
 
 	if len(c.Cameras) == 0 {
@@ -128,6 +132,14 @@ func (c *Config) normalize() error {
 		}
 	}
 	return nil
+}
+
+func normalizeFingerprint(s string) (string, error) {
+	fp := strings.ToLower(strings.ReplaceAll(s, ":", ""))
+	if b, err := hex.DecodeString(fp); err != nil || len(b) != 32 {
+		return "", fmt.Errorf("必须是证书的 SHA256 指纹（64 个十六进制字符）")
+	}
+	return fp, nil
 }
 
 // destination 返回某路摄像头的转发地址。MediaMTX 的 RTMPS 转发只接受查询参数形式的账号
