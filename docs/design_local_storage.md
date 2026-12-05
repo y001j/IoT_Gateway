@@ -165,7 +165,7 @@ loop:
 - 查询 API 根据时间范围**自动选择数据层**：范围不超过原始数据的保留期时查原始层，否则查汇总层。
 
 ### 3.6 主题编码（前置要求）
-现在的代码直接用 `fmt.Sprintf("iot.data.%s.%s", DeviceID, Key)` 拼主题（`internal/core/bus/bus.go:352`、`internal/plugin/manager.go:561,639`、forward 动作、websocket Sink）。如果设备 ID 或 key 里含有 `.`、`*`、`>` 或空白字符，主题层级就会错乱，**按序列存储和查询会直接出错**。
+现在的代码直接用 `fmt.Sprintf("iot.data.%s.%s", DeviceID, Key)` 拼主题（`internal/plugin/manager.go:561,639`、forward 动作、websocket Sink）。如果设备 ID 或 key 里含有 `.`、`*`、`>` 或空白字符，主题层级就会错乱，**按序列存储和查询会直接出错**。
 
 新增 `model.EncodeSubjectToken` / `DecodeSubjectToken`，采用可逆转义（`~` → `~7E`，`.` → `~2E`，`*` → `~2A`，`>` → `~3E`，空白 → `~20`），所有拼接主题和查询的地方统一使用。payload 里仍然保存原始的 `device_id` 和 `key`。
 

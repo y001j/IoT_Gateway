@@ -26,7 +26,8 @@ go.work
 *.log
 logs/
 data/
-jetstream/
+# 只忽略根目录下的存储目录；不能写成 jetstream/，否则会盖住源码目录 internal/northbound/jetstream
+/jetstream/
 tmp/
 temp/
 nul
