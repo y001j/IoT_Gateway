@@ -2,12 +2,9 @@ package mqtt_sub
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -518,36 +515,16 @@ func (a *MQTTSubAdapter) configureTLS(opts *mqtt.ClientOptions, tlsConfig *confi
 		return nil
 	}
 
-	// 创建TLS配置
-	config := &tls.Config{
-		InsecureSkipVerify: tlsConfig.SkipVerify, // #nosec G402 -- 仅在用户显式配置 skip_verify 时跳过证书校验（例如自签名证书的测试环境）
+	built, err := tlsConfig.Build()
+	if err != nil {
+		return err
 	}
-
-	// 加载CA证书
-	if tlsConfig.CACert != "" {
-		caCert, err := os.ReadFile(tlsConfig.CACert)
-		if err != nil {
-			return fmt.Errorf("读取CA证书文件失败: %w", err)
-		}
-
-		caCertPool := x509.NewCertPool()
-		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return fmt.Errorf("解析CA证书失败")
-		}
-		config.RootCAs = caCertPool
-	}
-
-	// 加载客户端证书
-	if tlsConfig.ClientCert != "" && tlsConfig.ClientKey != "" {
-		cert, err := tls.LoadX509KeyPair(tlsConfig.ClientCert, tlsConfig.ClientKey)
-		if err != nil {
-			return fmt.Errorf("加载客户端证书失败: %w", err)
-		}
-		config.Certificates = []tls.Certificate{cert}
+	if built == nil {
+		return nil
 	}
 
 	// 设置TLS配置
-	opts.SetTLSConfig(config)
+	opts.SetTLSConfig(built)
 
 	log.Info().
 		Str("name", a.Name()).

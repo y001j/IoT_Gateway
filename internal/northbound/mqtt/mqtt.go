@@ -2,13 +2,17 @@ package mqtt
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"sync"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/rs/zerolog/log"
+	"github.com/y001j/iot-gateway/internal/config"
 	"github.com/y001j/iot-gateway/internal/model"
 	"github.com/y001j/iot-gateway/internal/northbound"
 )
@@ -31,6 +35,8 @@ func NewMQTTSink() *MQTTSink {
 // MQTTSink 是一个MQTT连接器，用于发布数据到MQTT服务器
 type MQTTSink struct {
 	startTimeout time.Duration // 启动时等待连接的时间（默认 10s，测试可调整）
+	tlsAddr      string        // TLS 连接的 host:port，用于诊断握手失败
+	tlsConfig    *tls.Config
 	*northbound.BaseSink
 	client   mqtt.Client
 	topicTpl string
@@ -38,6 +44,7 @@ type MQTTSink struct {
 	retained bool
 	pointCh  chan model.Point
 	stopCh   chan struct{}
+	stopOnce sync.Once
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
@@ -46,21 +53,15 @@ type MQTTSink struct {
 
 // MQTTConfig 是MQTT连接器的特定参数配置
 type MQTTConfig struct {
-	Broker   string     `json:"broker"`
-	ClientID string     `json:"client_id"`
-	Username string     `json:"username"`
-	Password string     `json:"password"`
-	TopicTpl string     `json:"topic_tpl"`
-	QoS      byte       `json:"qos"`
-	Retained bool       `json:"retained"`
-	TLS      *TLSConfig `json:"tls,omitempty"`
-}
-
-// TLSConfig 是TLS配置
-type TLSConfig struct {
-	CACert     string `json:"ca_cert"`
-	ClientCert string `json:"client_cert"`
-	ClientKey  string `json:"client_key"`
+	Broker   string `json:"broker"`
+	ClientID string `json:"client_id"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	TopicTpl string `json:"topic_tpl"`
+	QoS      byte   `json:"qos"`
+	Retained bool   `json:"retained"`
+	// TLS 证书配置，broker 需使用 ssl:// 等加密协议；公共 CA 签发的服务器证书不需要配置
+	TLS *config.TLSConfig `json:"tls,omitempty"`
 }
 
 // StandardConfig 是标准配置格式
@@ -119,10 +120,22 @@ func (s *MQTTSink) Init(cfg json.RawMessage) error {
 		s.HandleError(err, "MQTT连接断开")
 	})
 
-	// 配置TLS（如果有）
-	if mqttConfig.TLS != nil {
-		// TODO: 实现TLS配置
-		log.Warn().Str("name", s.Name()).Msg("TLS配置暂未实现")
+	tlsConfig, err := mqttConfig.TLS.Build()
+	if err != nil {
+		return fmt.Errorf("MQTT TLS配置: %w", err)
+	}
+	s.tlsAddr, s.tlsConfig = "", nil
+	if u, err := url.Parse(mqttConfig.Broker); err == nil && isTLSScheme(u.Scheme) {
+		s.tlsAddr, s.tlsConfig = u.Host, tlsConfig
+	} else if tlsConfig != nil {
+		// 其他协议下 TLS 配置不会生效，数据会明文发送
+		return fmt.Errorf("配置了 tls 时 broker 必须使用 ssl://、tls://、mqtts:// 或 wss://")
+	}
+	if tlsConfig != nil {
+		opts.SetTLSConfig(tlsConfig)
+		if tlsConfig.InsecureSkipVerify {
+			log.Warn().Str("name", s.Name()).Msg("已关闭服务器证书校验（skip_verify），连接可能被冒充")
+		}
 	}
 
 	// 创建MQTT客户端
@@ -151,6 +164,9 @@ func (s *MQTTSink) Start(ctx context.Context) error {
 	token := s.client.Connect()
 	if !token.WaitTimeout(s.connectTimeout()) {
 		log.Warn().Str("name", s.Name()).Msg("MQTT服务器暂不可达，将在后台继续重连")
+		if err := s.checkTLS(); err != nil {
+			log.Warn().Err(err).Str("name", s.Name()).Msg("MQTT TLS握手失败，请检查证书和服务器地址")
+		}
 	} else if token.Error() != nil {
 		s.HandleError(token.Error(), "连接MQTT服务器")
 		return fmt.Errorf("连接MQTT服务器失败: %w", token.Error())
@@ -165,6 +181,27 @@ func (s *MQTTSink) Start(ctx context.Context) error {
 
 	log.Info().Str("name", s.Name()).Msg("MQTT连接器启动")
 	return nil
+}
+
+func isTLSScheme(scheme string) bool {
+	switch scheme {
+	case "ssl", "tls", "mqtts", "mqtt+ssl", "tcps", "wss":
+		return true
+	}
+	return false
+}
+
+// checkTLS 单独做一次 TLS 握手。客户端在后台重试时不返回失败原因，
+// 证书错误需要这样才能写进日志。非 TLS 连接返回 nil。
+func (s *MQTTSink) checkTLS() error {
+	if s.tlsAddr == "" {
+		return nil
+	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, s.tlsConfig)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 // Publish 发布数据点
@@ -211,8 +248,8 @@ func (s *MQTTSink) Stop() error {
 		s.cancel()
 	}
 
-	// 关闭通道
-	close(s.stopCh)
+	// 关闭通道（Stop 可以重复调用）
+	s.stopOnce.Do(func() { close(s.stopCh) })
 
 	// 断开MQTT连接
 	if s.client != nil && s.client.IsConnected() {
