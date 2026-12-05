@@ -260,9 +260,19 @@ func (m *Manager) UpdateInstanceConfig(name string, cfg map[string]interface{}) 
 		m.mu.Unlock()
 		return false, errors.New("网关没有使用配置文件，无法保存")
 	}
+	before, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		m.mu.Unlock()
+		return false, fmt.Errorf("读取配置文件失败: %w", err)
+	}
 	if err := m.applyInstanceConfigLocked(path, key, name, merged); err != nil {
 		m.mu.Unlock()
 		return false, err
+	}
+	after, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		m.mu.Unlock()
+		return false, fmt.Errorf("读取配置文件失败: %w", err)
 	}
 	_, runningAdapter := m.adapters[name]
 	_, runningSink := m.sinks[name]
@@ -275,7 +285,7 @@ func (m *Manager) UpdateInstanceConfig(name string, cfg map[string]interface{}) 
 	if err := m.RestartPlugin(name); err != nil {
 		// 新配置无法启动：恢复旧配置并用它重新启动，避免实例停摆、配置文件留下坏配置
 		m.mu.Lock()
-		rbErr := m.applyInstanceConfigLocked(path, key, name, old)
+		rbErr := m.rollbackInstanceConfigLocked(path, key, name, old, before, after)
 		m.mu.Unlock()
 		if rbErr != nil {
 			return false, fmt.Errorf("新配置启动失败（%v），恢复旧配置也失败: %w", err, rbErr)
@@ -293,6 +303,25 @@ func (m *Manager) applyInstanceConfigLocked(path, key, name string, cfg map[stri
 	if err := writeInstanceToFile(path, key, name, cfg); err != nil {
 		return fmt.Errorf("写入配置文件失败: %w", err)
 	}
+	m.setInstanceInMemoryLocked(key, name, cfg)
+	return nil
+}
+
+// rollbackInstanceConfigLocked 恢复保存前的配置。文件在此期间没有其他改动时原样写回旧内容，
+// 否则只把该实例改回旧值。
+func (m *Manager) rollbackInstanceConfigLocked(path, key, name string, old map[string]interface{}, before, after []byte) error {
+	current, err := os.ReadFile(filepath.Clean(path))
+	if err != nil || !bytes.Equal(current, after) {
+		return m.applyInstanceConfigLocked(path, key, name, old)
+	}
+	if err := replaceFile(path, before); err != nil {
+		return fmt.Errorf("写入配置文件失败: %w", err)
+	}
+	m.setInstanceInMemoryLocked(key, name, old)
+	return nil
+}
+
+func (m *Manager) setInstanceInMemoryLocked(key, name string, cfg map[string]interface{}) {
 	list, _ := m.v.Get(key).([]interface{})
 	updated := make([]interface{}, len(list))
 	for i, item := range list {
@@ -303,11 +332,10 @@ func (m *Manager) applyInstanceConfigLocked(path, key, name string, cfg map[stri
 	}
 	m.v.Set(key, updated)
 	m.invalidatePluginCache()
-	return nil
 }
 
-// writeInstanceToFile 在 YAML 文件中找到 key（如 northbound.sinks）列表里 name 匹配的一项并替换，
-// 其余内容（包括注释）保持不变；先写临时文件再改名，避免写到一半的文件
+// writeInstanceToFile 在 YAML 文件中找到 key（如 northbound.sinks）列表里 name 匹配的一项并修改为 cfg，
+// 只改写值发生变化的部分，空行、注释和书写格式保持不变（yaml_patch.go）
 func writeInstanceToFile(path, key, name string, cfg map[string]interface{}) error {
 	return saveInstanceToFile(path, key, name, cfg, false)
 }
@@ -334,54 +362,69 @@ func saveInstanceToFile(path, key, name string, cfg map[string]interface{}, crea
 			}
 		}
 	}
-	node := root
-	parts := strings.Split(key, ".")
-	for i, part := range parts {
-		if node.Kind != yaml.MappingNode {
-			return fmt.Errorf("配置文件中的 %s 上级必须是映射", key)
-		}
-		child := mappingValue(node, part)
-		if child == nil {
-			if !create {
-				return fmt.Errorf("配置文件中没有 %s", key)
-			}
-			child = &yaml.Node{Tag: "!!null", Kind: yaml.ScalarNode}
-			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: part}, child)
-		}
-		if create && child.Tag == "!!null" {
-			child.Kind, child.Tag, child.Value = yaml.MappingNode, "!!map", ""
-			if i == len(parts)-1 {
-				child.Kind, child.Tag = yaml.SequenceNode, "!!seq"
-			}
-		}
-		node = child
-	}
-	if node.Kind != yaml.SequenceNode {
-		return fmt.Errorf("%s 不是列表", key)
-	}
-	var replacement yaml.Node
-	if err := replacement.Encode(cfg); err != nil {
+
+	// 在解码出的值上做修改，再把差异写回文本
+	var current interface{}
+	if err := root.Decode(&current); err != nil {
 		return err
 	}
-	if create {
-		node.Content = append(node.Content, &replacement)
-	} else {
-		item := yamlInstance(node, name)
-		if item == nil {
-			return fmt.Errorf("配置文件的 %s 中没有 %s", key, name)
-		}
-		replacement.HeadComment, replacement.LineComment, replacement.FootComment = item.HeadComment, item.LineComment, item.FootComment
-		*item = replacement
-	}
-
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	value, err := genericValue(cfg)
+	if err != nil {
 		return err
 	}
-	_ = enc.Close()
+	want, err := setInstance(normalizeValue(current), strings.Split(key, "."), key, name, value, create)
+	if err != nil {
+		return err
+	}
+	out, err := patchYAML(raw, root, want)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(out, raw) {
+		return nil
+	}
+	return replaceFile(path, out)
+}
 
+// setInstance 返回在 node 中沿 parts 找到实例列表并替换（或追加）实例后的值
+func setInstance(node interface{}, parts []string, key, name string, value interface{}, create bool) (interface{}, error) {
+	if len(parts) == 0 {
+		list, ok := node.([]interface{})
+		if !ok && !(create && node == nil) {
+			return nil, fmt.Errorf("%s 不是列表", key)
+		}
+		if create {
+			return append(list, value), nil
+		}
+		for i, item := range list {
+			if m, ok := item.(map[string]interface{}); ok && m["name"] == name {
+				list[i] = value
+				return list, nil
+			}
+		}
+		return nil, fmt.Errorf("配置文件的 %s 中没有 %s", key, name)
+	}
+	m, ok := node.(map[string]interface{})
+	if !ok {
+		if !create || node != nil {
+			return nil, fmt.Errorf("配置文件中的 %s 上级必须是映射", key)
+		}
+		m = map[string]interface{}{}
+	}
+	child, exists := m[parts[0]]
+	if !exists && !create {
+		return nil, fmt.Errorf("配置文件中没有 %s", key)
+	}
+	updated, err := setInstance(child, parts[1:], key, name, value, create)
+	if err != nil {
+		return nil, err
+	}
+	m[parts[0]] = updated
+	return m, nil
+}
+
+// replaceFile 先写临时文件再改名，避免写到一半的文件
+func replaceFile(path string, data []byte) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -391,7 +434,7 @@ func saveInstanceToFile(path, key, name string, cfg map[string]interface{}, crea
 		return err
 	}
 	defer os.Remove(tmp.Name()) // 改名成功后文件已不存在，Remove 返回错误可忽略
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}

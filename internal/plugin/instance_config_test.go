@@ -167,12 +167,16 @@ func TestUpdateInstanceConfig(t *testing.T) {
 // 新配置无法启动时回滚：配置文件和内存恢复旧配置，实例用旧配置继续运行
 func TestUpdateInstanceConfigRollsBack(t *testing.T) {
 	m, path := newConfigFileManager(t)
-	_, err := m.UpdateInstanceConfig("flaky", map[string]interface{}{"params": map[string]interface{}{"fail": true}})
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.UpdateInstanceConfig("flaky", map[string]interface{}{"params": map[string]interface{}{"fail": true}})
 	if err == nil || !strings.Contains(err.Error(), "已恢复原配置") {
 		t.Fatalf("应回滚: %v", err)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "fail: false") {
+	if string(data) != string(original) {
 		t.Fatalf("配置文件应恢复旧配置:\n%s", data)
 	}
 	if cfg, _ := m.InstanceConfig("flaky"); cfg["params"].(map[string]interface{})["fail"] != false {
