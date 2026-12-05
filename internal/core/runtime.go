@@ -348,6 +348,7 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 		store, err := storage.New(nc, storageCfg)
 		if err != nil {
 			log.Error().Err(err).Msg("本地暂存不可用，开启缓冲的连接器将退回直连模式")
+			pluginManager.SetStoreFailed()
 		} else {
 			rt.Store = store
 			pluginManager.SetStore(store)

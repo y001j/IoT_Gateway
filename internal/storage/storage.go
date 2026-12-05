@@ -49,6 +49,7 @@ type Config struct {
 // DefaultConfig 默认配置
 func DefaultConfig() Config {
 	return Config{
+		Enabled:      true, // 默认开启：断网续传不应依赖使用者记得打开
 		Stream:       "IOT_RAW",
 		Subjects:     []string{"iot.data.>"},
 		MaxAge:       24 * time.Hour,
@@ -69,7 +70,9 @@ func ConfigFromViper(v *viper.Viper) (Config, error) {
 	if v == nil {
 		return cfg, nil
 	}
-	cfg.Enabled = v.GetBool("storage.enabled")
+	if v.IsSet("storage.enabled") {
+		cfg.Enabled = v.GetBool("storage.enabled")
+	}
 	if s := v.GetString("storage.raw.stream"); s != "" {
 		cfg.Stream = s
 	}

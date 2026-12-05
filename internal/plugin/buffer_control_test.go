@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -106,5 +107,53 @@ func TestControlSinkBufferAndFallback(t *testing.T) {
 	}
 	if err := m.ControlSinkBuffer("buf", "replay", time.Time{}); err == nil {
 		t.Fatal("重放缺少时间应报错")
+	}
+}
+
+// mqtt、influxdb 默认缓冲；显式关闭优先；暂存被关闭时默认缓冲的连接器直连且不告警
+func TestSinksBufferedByDefault(t *testing.T) {
+	_, nc := testutil.StartNATS(t)
+	m := newTestManager(t, nc)
+	attach := func(name, sinkType string, raw interface{}) {
+		m.setBufferConfig(name, sinkType, raw)
+		m.attachSink(name, &fakeSink{name: name})
+		t.Cleanup(func() { m.detachSink(name) })
+	}
+	attach("off-store", "mqtt", nil)
+	if got := m.DirectModeSinks(); len(got) != 0 {
+		t.Fatalf("暂存关闭时默认缓冲不应告警: %v", got)
+	}
+	m.SetStoreFailed()
+	attach("broken-store", "mqtt", nil)
+	if m.DirectModeSinks()["broken-store"] == "" {
+		t.Fatal("暂存初始化失败时应告警")
+	}
+
+	cfg := storage.DefaultConfig()
+	cfg.MaxBytes, cfg.MaxDisk = 64<<20, 512<<20
+	store, err := storage.New(nc, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetStore(store)
+	attach("m", "mqtt", nil)
+	attach("i", "influxdb", map[string]interface{}{"batch_size": 10.0})
+	attach("m-off", "mqtt", map[string]interface{}{"enabled": false})
+	attach("w", "websocket", nil)
+	attach("r", "redis", nil)
+	attach("r-on", "redis", map[string]interface{}{"enabled": true})
+	var names []string
+	for _, st := range m.GetBufferStats() {
+		names = append(names, st.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"i", "m", "r-on"}) {
+		t.Fatalf("缓冲的连接器: %v", names)
+	}
+	// 改配置关闭缓冲后不沿用旧值
+	m.detachSink("m")
+	attach("m", "mqtt", map[string]interface{}{"enabled": false})
+	if len(m.GetBufferStats()) != 2 {
+		t.Fatalf("%+v", m.GetBufferStats())
 	}
 }

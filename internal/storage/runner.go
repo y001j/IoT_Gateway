@@ -23,6 +23,8 @@ const ruleOutputHeader = "Iot-Origin"
 // BufferConfig 单个 Sink 的缓冲配置（northbound.sinks[].buffer）
 type BufferConfig struct {
 	Enabled bool
+	// Implicit 未显式配置、按连接器类型默认开启。本地暂存被关闭时这类连接器直连属于预期
+	Implicit bool
 	// Subject 该 Sink 消费的主题过滤，默认 iot.data.>
 	Subject string
 	// StartFrom 首次创建游标时从哪里开始：new（默认，只处理之后的数据）| all（补写流中已有数据）
@@ -42,6 +44,20 @@ type BufferConfig struct {
 	// ReplayRate 写入目标的最大速率（点/秒），0 表示不限。主要用于断网恢复后的补发：
 	// 窄带链路或有写入配额的云端服务，全速补发会挤占实时数据
 	ReplayRate int
+}
+
+// 这些类型的连接器发往可能断网的远端、且补发历史数据有意义，默认开启缓冲。
+// redis 通常只存最新值，websocket、console 不支持，需要时显式开启
+var bufferedByDefault = map[string]bool{"mqtt": true, "influxdb": true}
+
+// SinkBufferConfig 返回连接器的缓冲配置：没有写 buffer.enabled 时按类型决定
+func SinkBufferConfig(sinkType string, raw interface{}) BufferConfig {
+	cfg := ParseBufferConfig(raw)
+	m, _ := raw.(map[string]interface{})
+	if _, explicit := m["enabled"]; !explicit && bufferedByDefault[sinkType] {
+		cfg.Enabled, cfg.Implicit = true, true
+	}
+	return cfg
 }
 
 // ParseBufferConfig 从 Sink 配置项中的 buffer 字段解析

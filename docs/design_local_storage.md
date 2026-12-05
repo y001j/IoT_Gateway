@@ -175,7 +175,8 @@ loop:
 
 ```yaml
 storage:
-  enabled: true
+  enabled: true                   # 默认 true；设为 false 关闭
+  # 连接器的 buffer.enabled：mqtt、influxdb 未写时视为 true，其他类型默认 false
   store_dir: "./data/jetstream"   # 与现有内嵌 NATS 的 StoreDir 一致
   max_disk: "4GB"                 # 内嵌 NATS 的 JetStreamMaxStore，所有流的总上限
   sync_interval: "10s"            # 刷盘间隔，见 5.2

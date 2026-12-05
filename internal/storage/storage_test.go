@@ -285,6 +285,15 @@ func TestConfigAndHelpers(t *testing.T) {
 			t.Errorf("ParseSize(%q) 应报错", bad)
 		}
 	}
+	// 不写 storage 段时默认开启，可显式关闭
+	if def, err := ConfigFromViper(viper.New()); err != nil || !def.Enabled {
+		t.Fatalf("本地暂存应默认开启: %+v %v", def, err)
+	}
+	off := viper.New()
+	off.Set("storage.enabled", false)
+	if c, err := ConfigFromViper(off); err != nil || c.Enabled {
+		t.Fatalf("应可显式关闭: %+v %v", c, err)
+	}
 	v := viper.New()
 	v.Set("storage.enabled", true)
 	v.Set("storage.max_disk", "1GB")

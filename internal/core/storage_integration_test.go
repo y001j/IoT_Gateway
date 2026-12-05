@@ -229,6 +229,8 @@ gateway:
   nats_url: %q
   http_port: %d
   plugins_dir: %q
+storage:
+  enabled: false
 northbound:
   sinks:
     - name: cloud

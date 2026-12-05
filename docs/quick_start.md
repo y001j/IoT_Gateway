@@ -49,7 +49,7 @@ npm run dev          # 打开 http://localhost:3000
 
 - **仪表盘 / 连接监控**：各适配器的数据流量。
 - **插件管理**：`config.yaml` 中配置的适配器和连接器实例，可以启停、修改配置。
-- **历史数据**：需要在 `config.yaml` 中开启 `storage.enabled`，见 [本地暂存](design_local_storage.md)。
+- **历史数据**：本地暂存默认开启（`storage.enabled`），见 [本地暂存](design_local_storage.md)。
 
 也可以直接订阅 NATS（安装 [nats CLI](https://github.com/nats-io/natscli)）：
 
@@ -155,7 +155,7 @@ go run ./cmd/tools/southbound-sim
 
 ## 7. 输出数据
 
-在 `northbound.sinks` 中添加连接器：`influxdb`、`redis`、`mqtt`、`jetstream`、`websocket`、`console`。默认只接收原始采集数据；要接收规则结果或告警，在连接器上配置 `subscriptions`，见 [NATS 消息总线](nats_architecture.md#3-连接器订阅)。需要断网续传时开启 `storage.enabled` 并在连接器上设置 `buffer.enabled`。
+在 `northbound.sinks` 中添加连接器：`influxdb`、`redis`、`mqtt`、`jetstream`、`websocket`、`console`。默认只接收原始采集数据；要接收规则结果或告警，在连接器上配置 `subscriptions`，见 [NATS 消息总线](nats_architecture.md#3-连接器订阅)。`mqtt`、`influxdb` 连接器默认带断网续传（`buffer.enabled: false` 关闭）；其他类型需要时设置 `buffer.enabled: true`。
 
 ### MQTT 连接器使用 TLS
 
