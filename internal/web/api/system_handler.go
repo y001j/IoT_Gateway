@@ -52,6 +52,9 @@ func (h *SystemHandler) GetStatus(c *gin.Context) {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if h.buildVersion != "" {
+		status.Version = h.buildVersion
+	}
 
 	h.SuccessResponse(c, status)
 }
@@ -113,6 +116,9 @@ func (h *SystemHandler) GetHealth(c *gin.Context) {
 	if err != nil {
 		h.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if h.buildVersion != "" {
+		health.Version = h.buildVersion
 	}
 
 	h.SuccessResponse(c, health)

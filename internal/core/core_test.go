@@ -84,7 +84,7 @@ func TestGatewayHTTPHandler(t *testing.T) {
 	w = get("/info", map[string]string{"Origin": "http://ui.local"})
 	var info map[string]interface{}
 	json.Unmarshal(w.Body.Bytes(), &info)
-	if info["gateway_port"] != "8080" || info["nats_port"] == "N/A" {
+	if info["gateway_port"] != "8080" || info["nats_port"] == "N/A" || info["version"] != BuildVersion {
 		t.Fatalf("/info = %v", info)
 	}
 	if w.Header().Get("Access-Control-Allow-Origin") != "http://ui.local" {

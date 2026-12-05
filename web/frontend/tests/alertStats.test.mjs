@@ -23,3 +23,10 @@ test('normalizeAlertStats 处理空值', () => {
   assert.deepEqual(s.recentTrends, []);
   assert.deepEqual(normalizeAlertStats({ by_level: null }).byLevel, {});
 });
+
+test('alertTarget 从 data 中取规则告警的设备和键', async () => {
+  const { alertTarget } = await import('../.test-build/alertStats.mjs');
+  assert.deepEqual(alertTarget({ data: { device_id: 'd1', key: 'temp', value: 0 } }), { device_id: 'd1', key: 'temp', value: 0 });
+  assert.equal(alertTarget({ device_id: 'top', data: { device_id: 'd1' } }).device_id, 'top');
+  assert.equal(alertTarget({}).device_id, undefined);
+});

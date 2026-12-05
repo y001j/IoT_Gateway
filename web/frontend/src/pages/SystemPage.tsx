@@ -33,6 +33,7 @@ import { lightweightMetricsService, type LightweightMetrics } from '../services/
 import { useAuthStore } from '../store/authStore';
 import type { HealthCheck, SystemConfig, SystemMetrics, SystemStatus } from '../types/system';
 import { componentName, healthColor, healthText } from '../utils/health';
+import { formatUptime, parseGoDuration } from '../utils/format';
 
 const { Title } = Typography;
 
@@ -322,7 +323,7 @@ const SystemPage: React.FC = () => {
                   <div>
                     <p><strong>状态:</strong> <Tag color={getStatusColor(systemStatus.status)}>{systemStatus.status}</Tag></p>
                     <p><strong>版本:</strong> {systemStatus.version}</p>
-                    <p><strong>运行时间:</strong> {systemStatus.uptime}</p>
+                    <p><strong>运行时间:</strong> {formatUptime(parseGoDuration(systemStatus.uptime))}</p>
                     <p><strong>启动时间:</strong> {new Date(systemStatus.start_time).toLocaleString()}</p>
                   </div>
                 )}

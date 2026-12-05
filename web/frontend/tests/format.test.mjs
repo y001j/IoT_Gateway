@@ -39,3 +39,11 @@ test('formatLatency', () => {
   assert.equal(formatLatency(2500), '2.50s');
   assert.equal(formatLatency(-5), '0μs');
 });
+
+test('parseGoDuration', async () => {
+  const { parseGoDuration } = await import('../.test-build/format.mjs');
+  assert.equal(Math.round(parseGoDuration('6m42.140271559s')), 402);
+  assert.equal(parseGoDuration('1h2m3s'), 3723);
+  assert.equal(parseGoDuration('500ms'), 0.5);
+  assert.equal(parseGoDuration(''), 0);
+});

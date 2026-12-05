@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useMemo } from 'react';
 import { Card, Empty, Spin } from 'antd';
 import * as echarts from 'echarts';
+import dayjs from 'dayjs';
 
 
 /** ECharts 坐标轴 tooltip 的参数 */
@@ -202,7 +203,7 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
         },
         axisLabel: {
           formatter: function (value: number) {
-            return echarts.format.formatTime(timeFormat, value);
+            return dayjs(value).format(timeFormat);
           },
           fontSize: 10,
         },

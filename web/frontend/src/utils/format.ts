@@ -6,6 +6,16 @@
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
 
 /** 格式化运行时间（秒） */
+// 把 Go 的时长字符串（如 "1h6m42.14s"）换算成秒；无法解析时返回 0
+export function parseGoDuration(text: string): number {
+  const units: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 1e-3, 'µs': 1e-6, us: 1e-6, ns: 1e-9 };
+  let total = 0;
+  for (const match of (text || '').matchAll(/(\d+(?:\.\d+)?)(h|ms|µs|us|ns|m|s)/g)) {
+    total += Number(match[1]) * units[match[2]];
+  }
+  return total;
+}
+
 export function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
     seconds = 0;
