@@ -9,7 +9,7 @@
 
 网关本身不处理音视频数据。默认不启用；MediaMTX 缺失或异常只影响视频功能（`/health` 的 `video` 组件为 `degraded`），数据采集不受影响。
 
-> 当前只能经本网关的 Web 接口手动开始和停止。云平台下发观看指令、在云端页面观看尚未实现。
+可以经本网关的 Web 接口手动开始和停止，也可以由云平台下发指令（见"云端指令"）。
 
 ## 安装 MediaMTX
 
@@ -48,6 +48,27 @@ video:
 
   服务器更换证书后需要同步修改。不填时按系统根证书校验。
 - **推流口令**：云端 MediaMTX 对账号口令的字符有限制（例如不能含空格），建议用字母和数字。
+
+## 云端指令
+
+配置 `video.control` 后，网关连接云平台接收观看指令并上报摄像头状态。IoT_Cloud 在创建网关时会给出完整的配置段。
+
+```yaml
+video:
+  control:
+    broker: ssl://cloud.example.com:8883   # 只有回环地址允许 tcp://
+    client_id: acme-gw01-video             # 不能与 MQTT 连接器相同
+    username: acme/gw01
+    password: "CHANGE_ME"
+    topic_prefix: v1/acme/gw01
+    tls:
+      ca_cert: ./certs/cloud-ca.pem
+```
+
+- 订阅 `<前缀>/cmd/video`（QoS 0，忽略保留消息），每 30 秒及每条指令后向 `<前缀>/status/video` 上报摄像头名称、是否推流和错误，不含地址。
+- 指令只能让**已配置的摄像头**向 **`target.url`** 推流，时长超过 `max_duration` 时按上限处理；不能停止或修改其他任何东西。
+- 指令可以带本次推流的临时账号和云端证书指纹；`target.fingerprint` 有配置时以本地为准。
+- 能控制云平台的人可以让现场摄像头开始推流。不需要远程观看时不要配置 `control`。
 
 ## 接口
 

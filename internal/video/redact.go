@@ -26,6 +26,7 @@ func newRedactor(cfg Config) redactor {
 		}
 	}
 	add(cfg.Target.Password)
+	add(cfg.Control.Password)
 	for _, cam := range cfg.Cameras {
 		if u, err := url.Parse(cam.Source); err == nil {
 			if p, ok := u.User.Password(); ok {

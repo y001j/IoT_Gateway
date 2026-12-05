@@ -38,7 +38,11 @@ type Status struct {
 	Error string `json:"error,omitempty"`
 }
 
-type session struct{ expires time.Time }
+// session 一路进行中的推流。target 记录实际使用的账号和指纹（云端指令可以更换）
+type session struct {
+	expires time.Time
+	target  Target
+}
 
 type pathError struct {
 	message string
@@ -59,7 +63,7 @@ type Service struct {
 	api     *apiClient
 
 	// 测试中缩短
-	minBackoff, maxBackoff, tick time.Duration
+	minBackoff, maxBackoff, tick, statusEvery time.Duration
 
 	// opMu 串行化对 MediaMTX 路径的增删，保证与 sessions 一致
 	opMu sync.Mutex
@@ -84,7 +88,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	s := &Service{
 		cfg: cfg, cameras: map[string]Camera{}, redact: newRedactor(cfg), api: api,
-		minBackoff: time.Second, maxBackoff: time.Minute, tick: time.Second,
+		minBackoff: time.Second, maxBackoff: time.Minute, tick: time.Second, statusEvery: statusEvery,
 		sessions: map[string]session{}, errors: map[string]pathError{},
 		problem: "尚未启动",
 	}
@@ -110,6 +114,10 @@ func (s *Service) Start(context.Context) error {
 	s.wg.Add(2)
 	go s.supervise(ctx)
 	go s.expireLoop(ctx)
+	if s.cfg.Control.enabled() {
+		s.wg.Add(1)
+		go s.runControl(ctx)
+	}
 	return nil
 }
 
@@ -212,8 +220,8 @@ func (s *Service) awaitReady(ctx context.Context) {
 	}
 	s.setState(true, "")
 	log.Info().Msg("视频组件已就绪")
-	for _, name := range s.activeNames() {
-		if err := s.api.addPath(ctx, s.cameras[name], s.cfg.Target); err != nil {
+	for name, target := range s.activeTargets() {
+		if err := s.api.addPath(ctx, s.cameras[name], target); err != nil {
 			log.Error().Err(err).Str("camera", name).Msg("恢复推流失败")
 			s.removeSession(name)
 		}
@@ -239,6 +247,11 @@ func (s *Service) handleOutput(line string) {
 
 // StartStream 开始推流，duration 为 0 时用默认时长。已在推流时只延长期限
 func (s *Service) StartStream(ctx context.Context, camera string, duration time.Duration) (Status, error) {
+	return s.start(ctx, camera, duration, s.cfg.Target)
+}
+
+// start 按指定的账号和指纹推流；与进行中的不同时重新建立转发
+func (s *Service) start(ctx context.Context, camera string, duration time.Duration, target Target) (Status, error) {
 	cam, ok := s.cameras[camera]
 	if !ok {
 		return Status{}, ErrUnknownCamera
@@ -255,14 +268,14 @@ func (s *Service) StartStream(ctx context.Context, camera string, duration time.
 
 	s.mu.Lock()
 	ready := s.ready
-	_, active := s.sessions[camera]
+	current, active := s.sessions[camera]
 	count := len(s.sessions)
 	s.mu.Unlock()
 	if !ready {
 		return Status{}, ErrUnavailable
 	}
-	if !active {
-		if count >= s.cfg.MaxStreams {
+	if !active || current.target != target {
+		if !active && count >= s.cfg.MaxStreams {
 			return Status{}, ErrTooMany
 		}
 		// 清除可能残留的同名路径（上次删除失败时）
@@ -272,7 +285,8 @@ func (s *Service) StartStream(ctx context.Context, camera string, duration time.
 		s.mu.Lock()
 		delete(s.errors, camera)
 		s.mu.Unlock()
-		if err := s.api.addPath(ctx, cam, s.cfg.Target); err != nil {
+		if err := s.api.addPath(ctx, cam, target); err != nil {
+			s.removeSession(camera)
 			// 请求超时等情况下路径可能已经添加
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -282,7 +296,7 @@ func (s *Service) StartStream(ctx context.Context, camera string, duration time.
 	}
 	expires := time.Now().Add(duration)
 	s.mu.Lock()
-	s.sessions[camera] = session{expires: expires}
+	s.sessions[camera] = session{expires: expires, target: target}
 	s.mu.Unlock()
 	return Status{Name: camera, Active: true, ExpiresAt: &expires}, nil
 }
@@ -300,7 +314,7 @@ func (s *Service) StopStream(ctx context.Context, camera string) error {
 // stopLocked 调用方持有 opMu。删除失败时保留会话，由到期检查重试
 func (s *Service) stopLocked(ctx context.Context, camera string) error {
 	s.mu.Lock()
-	_, active := s.sessions[camera]
+	current, active := s.sessions[camera]
 	ready := s.ready
 	s.mu.Unlock()
 	if !active {
@@ -310,7 +324,7 @@ func (s *Service) stopLocked(ctx context.Context, camera string) error {
 	if ready {
 		if err := s.api.deletePath(ctx, camera); err != nil {
 			s.mu.Lock()
-			s.sessions[camera] = session{expires: time.Now()}
+			s.sessions[camera] = session{expires: time.Now(), target: current.target}
 			s.mu.Unlock()
 			return err
 		}
@@ -414,14 +428,14 @@ func (s *Service) setState(ready bool, problem string) {
 	s.ready, s.problem = ready, problem
 }
 
-func (s *Service) activeNames() []string {
+func (s *Service) activeTargets() map[string]Target {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	names := make([]string, 0, len(s.sessions))
-	for name := range s.sessions {
-		names = append(names, name)
+	out := make(map[string]Target, len(s.sessions))
+	for name, sess := range s.sessions {
+		out[name] = sess.target
 	}
-	return names
+	return out
 }
 
 func (s *Service) removeSession(name string) {
