@@ -23,6 +23,7 @@
 - [工业网关部署与验收](industrial_deployment.md)：生产安装、签名升级、备份、下行命令与现场测试
 - [本地暂存](design_local_storage.md)：断网续传、近期数据查询、汇总层
 - [ISP 协议](isp_architecture.md)：外部插件（sidecar 进程）
+- [摄像头按需推流](video.md)：MediaMTX 安装、配置、接口、云端要求
 
 ## 运行与部署
 
