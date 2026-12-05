@@ -24,6 +24,7 @@ import (
 	"github.com/y001j/iot-gateway/internal/rules/actions"
 	"github.com/y001j/iot-gateway/internal/southbound"
 	"github.com/y001j/iot-gateway/internal/storage"
+	"github.com/y001j/iot-gateway/internal/video"
 	webmodels "github.com/y001j/iot-gateway/internal/web/models"
 	"github.com/y001j/iot-gateway/internal/web/services"
 )
@@ -154,6 +155,11 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 	storageCfg, err := storage.ConfigFromViper(v)
 	if err != nil {
 		return nil, fmt.Errorf("storage 配置错误: %w", err)
+	}
+
+	videoCfg, err := video.ConfigFromViper(v, services.DataDir())
+	if err != nil {
+		return nil, fmt.Errorf("video 配置错误: %w", err)
 	}
 
 	mqttCfg, err := mqttConfigFromViper(v)
@@ -390,6 +396,18 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 	metrics.InitLightweightMetrics()             // 初始化全局单例
 	rt.metrics = metrics.GetLightweightMetrics() // 使用全局单例
 
+	// 摄像头按需推流（监管 MediaMTX 子进程，异常不影响数据采集）
+	var videoService *video.Service
+	if videoCfg.Enabled {
+		videoService, err = video.New(videoCfg)
+		if err != nil {
+			log.Error().Err(err).Msg("视频功能未启动")
+			videoService = nil
+		} else {
+			rt.RegisterService(videoService)
+		}
+	}
+
 	// 注册Web服务（稍后在Start阶段获取规则管理器）
 	webOps := false // Web 端口是否提供运维接口
 	if v.GetBool("web_ui.enabled") {
@@ -404,6 +422,9 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 			// 运维接口同时由 Web 端口提供，部署时可以只开放一个端口
 			webService.SetOpsHandler(rt.GatewayHTTPHandler(v.GetString("web_ui.port")))
 			webService.SetHealthProvider(rt.healthChecks)
+			if videoService != nil {
+				webService.SetVideoController(videoService)
+			}
 			webOps = webService.config.Enabled
 			rt.RegisterService(webService)
 		}

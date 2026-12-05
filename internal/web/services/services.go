@@ -10,6 +10,7 @@ import (
 
 	"github.com/y001j/iot-gateway/internal/plugin"
 	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/iot-gateway/internal/video"
 )
 
 // Services 服务容器
@@ -27,6 +28,7 @@ type Services struct {
 	store             models.UserStore
 	PluginManager     plugin.PluginManager
 	RuleManager       rules.RuleManager
+	Video             video.Controller // 未启用视频功能时为 nil
 }
 
 // ServiceConfig 服务配置
