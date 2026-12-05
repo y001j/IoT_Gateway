@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useMemo } from 'react';
 import { Card, Empty, Spin } from 'antd';
 import * as echarts from 'echarts';
 import dayjs from 'dayjs';
+import { roundValue } from '../../utils/format';
 
 
 /** ECharts 坐标轴 tooltip 的参数 */
@@ -165,7 +166,7 @@ export const RealTimeChart: React.FC<RealTimeChartProps> = ({
           params.forEach((param) => {
             const color = param.color;
             const value = typeof param.value[1] === 'number' 
-              ? param.value[1].toFixed(2) 
+              ? roundValue(param.value[1], param.seriesName) 
               : param.value[1];
             content += `<span style="color:${color}">●</span> ${param.seriesName}: ${value}<br/>`;
           });

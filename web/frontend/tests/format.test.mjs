@@ -53,6 +53,11 @@ test('formatValue', async () => {
   assert.equal(formatValue(90.60000000000001), '90.6');
   assert.equal(formatValue(36.666666666666664), '36.67');
   assert.equal(formatValue(-0.001), '0');
+  // 经纬度保留 6 位
+  assert.equal(formatValue({ latitude: 31.23041678, longitude: 121.47370123, speed: 3.14159 }), '{"latitude":31.230417,"longitude":121.473701,"speed":3.14}');
+  assert.equal(formatValue(31.23041678, 'gps_lat'), '31.230417');
+  assert.equal(formatValue(31.23041678, 'dev-纬度'), '31.230417');
+  assert.equal(formatValue(1.23456, 'flat'), '1.23');
   assert.equal(formatValue(1234567890123456), '1234567890123456');
   assert.equal(formatValue({ x: 0.1 + 0.2 }), '{"x":0.3}');
   assert.equal(formatValue('ok'), '"ok"');

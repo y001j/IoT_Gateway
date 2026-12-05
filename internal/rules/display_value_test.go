@@ -13,8 +13,19 @@ func TestDisplayValue(t *testing.T) {
 		"42":                 42,
 		"on":                 "on",
 	} {
-		if got := displayValue(value); got != want {
+		if got := displayValue(value, "temp"); got != want {
 			t.Errorf("displayValue(%v) = %q, want %q", value, got, want)
 		}
+	}
+}
+
+func TestDisplayValueKeepsCoordinatePrecision(t *testing.T) {
+	for _, name := range []string{"latitude", "gps.lng", "device_lat"} {
+		if got := displayValue(31.23041678, name); got != "31.230417" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := displayValue(1.23456, "flat"); got != "1.23" {
+		t.Errorf("flat: %q", got)
 	}
 }

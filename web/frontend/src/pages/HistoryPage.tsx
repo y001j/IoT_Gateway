@@ -136,7 +136,7 @@ const HistoryPage: React.FC = () => {
   const chartOption = useMemo(() => {
     if (!result || !numeric) return null;
     return {
-      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => formatPointValue(v) },
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => formatPointValue(v, result.key) },
       grid: { left: 56, right: 24, top: 24, bottom: 64 },
       xAxis: { type: 'time' },
       yAxis: { type: 'value', scale: true },
@@ -317,7 +317,7 @@ const HistoryPage: React.FC = () => {
             pagination={{ pageSize: 20 }}
             columns={[
               { title: '时间', dataIndex: 't', render: (t: string) => dayjs(t).format('YYYY-MM-DD HH:mm:ss.SSS') },
-              { title: '值', dataIndex: 'v', render: (v: unknown) => formatPointValue(v) },
+              { title: '值', dataIndex: 'v', render: (v: unknown) => formatPointValue(v, result?.key) },
               { title: '质量码', dataIndex: 'q', render: (q?: number) => q ?? 0 },
             ]}
           />
@@ -335,7 +335,7 @@ const HistoryPage: React.FC = () => {
             onRow={(r) => ({ onClick: () => setKey(r.key), style: { cursor: 'pointer' } })}
             columns={[
               { title: '点位', dataIndex: 'key' },
-              { title: '值', dataIndex: 'value', render: (v: unknown) => formatPointValue(v) },
+              { title: '值', dataIndex: 'value', render: (v: unknown, row: { key?: string }) => formatPointValue(v, row.key) },
               { title: '采集时间', dataIndex: 'timestamp', render: (t: string) => dayjs(t).format('YYYY-MM-DD HH:mm:ss') },
               { title: '质量码', dataIndex: 'quality' },
             ]}

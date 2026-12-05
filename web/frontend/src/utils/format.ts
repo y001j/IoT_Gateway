@@ -16,19 +16,24 @@ export function parseGoDuration(text: string): number {
   return total;
 }
 
-// 界面上的数值最多保留 2 位小数（只影响显示）；整数原样保留，不补零
-export function round2(n: number): number {
+// 经纬度的字段名、数据键或曲线名（flat、salon 这类不算）
+const COORDINATE = /((^|[._\s-])(lat|lng|lon|latitude|longitude)|纬度|经度)$/i;
+
+// 界面上的数值最多保留 2 位小数，经纬度 6 位（只影响显示）；整数原样保留，不补零
+export function roundValue(n: number, name = ''): number {
   if (!Number.isFinite(n) || Number.isInteger(n)) return n;
-  return Math.round(n * 100) / 100 + 0; // + 0 把 -0 变成 0
+  const scale = COORDINATE.test(name) ? 1e6 : 100;
+  return Math.round(n * scale) / scale + 0; // + 0 把 -0 变成 0
 }
 
 // JSON.stringify 的 replacer：嵌套对象里的数值同样处理
-export function roundReplacer(_key: string, v: unknown): unknown {
-  return typeof v === 'number' ? round2(v) : v;
+export function roundReplacer(key: string, v: unknown): unknown {
+  return typeof v === 'number' ? roundValue(v, key) : v;
 }
 
-export function formatValue(value: unknown): string {
-  return JSON.stringify(value, roundReplacer) ?? '';
+// name 是单个数值对应的数据键，用来识别经纬度
+export function formatValue(value: unknown, name = ''): string {
+  return JSON.stringify(value, (key, v) => roundReplacer(key || name, v)) ?? '';
 }
 
 export function formatUptime(seconds: number): string {

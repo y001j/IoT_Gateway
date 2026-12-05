@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
-import { round2 } from '../../utils/format';
+import { roundValue } from '../../utils/format';
 import { Row, Col, Card, Select, Table, Tag, Button, Space, Statistic, message, Alert, Switch } from 'antd';
 import { RealTimeChart, ChartSeries, type DataPoint } from './RealTimeChart';
 import { CompositeDataSelector } from './CompositeDataSelector';
@@ -261,7 +261,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
                 data_type: `${dataType}_component`,
                 derived_values: {
                   display_value: component.value,
-                  summary: `${component.label}: ${round2(component.value)}${component.unit || ''}`
+                  summary: `${component.label}: ${roundValue(component.value, component.key)}${component.unit || ''}`
                 },
                 component_info: {
                   parent_key: item.data.key,
@@ -530,7 +530,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
           return (
             <div style={{ fontFamily: 'monospace' }}>
               <div style={{ fontSize: '14px', fontWeight: 'bold', color: componentInfo.component_color }}>
-                {typeof originalValue === 'number' ? round2(originalValue) : String(originalValue)}
+                {typeof originalValue === 'number' ? roundValue(originalValue, componentInfo.component_key) : String(originalValue)}
                 {componentInfo.component_unit && <span style={{ fontSize: '12px', color: '#999', marginLeft: '2px' }}>{componentInfo.component_unit}</span>}
               </div>
               <div style={{ fontSize: '10px', color: '#666' }}>
@@ -550,7 +550,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
               {derivedValues.display_value !== undefined && (
                 <div style={{ fontSize: '11px', color: '#666' }}>
                   值: {typeof derivedValues.display_value === 'number' 
-                    ? round2(derivedValues.display_value) 
+                    ? roundValue(derivedValues.display_value, data?.key) 
                     : String(derivedValues.display_value)}
                 </div>
               )}
@@ -559,7 +559,7 @@ export const IoTDataChart: React.FC<IoTDataChartProps> = ({
         } else if (typeof originalValue === 'number') {
           return (
             <span style={{ fontFamily: 'monospace' }}>
-              {round2(originalValue)}
+              {roundValue(originalValue, data?.key)}
             </span>
           );
         } else if (typeof originalValue === 'object' && originalValue !== null) {

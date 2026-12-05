@@ -1,4 +1,4 @@
-import { round2, roundReplacer } from './format';
+import { roundReplacer, roundValue } from './format';
 
 // 历史数据页使用的纯函数（可在 node:test 中单独测试）
 
@@ -56,7 +56,7 @@ export function toChartData(points: SeriesPoint[]): Array<[number, number | null
 }
 
 /** 把点值格式化为表格文本（复合类型输出 JSON） */
-export function formatPointValue(v: unknown): string {
+export function formatPointValue(v: unknown, name = ''): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'object') {
     try {
@@ -65,7 +65,7 @@ export function formatPointValue(v: unknown): string {
       return String(v);
     }
   }
-  return String(typeof v === 'number' ? round2(v) : v);
+  return String(typeof v === 'number' ? roundValue(v, name) : v);
 }
 
 export interface SinkStateInfo {

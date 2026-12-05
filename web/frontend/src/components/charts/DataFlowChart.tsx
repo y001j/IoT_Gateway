@@ -84,7 +84,7 @@ const DataFlowChart: React.FC<DataFlowChartProps> = ({ height = 400, refreshInte
       render: (value: unknown, record: DataFlowMetrics) => {
         // 0 和 false 是有效的值
         if (value === null || value === undefined) return <Text type="secondary">-</Text>;
-        const text = formatValue(value);
+        const text = formatValue(value, record.key);
         return (
           <Tooltip title={`时间: ${new Date(record.last_timestamp).toLocaleString()}`}>
             <Text code style={{ fontSize: 12 }}>{text.length > 60 ? `${text.slice(0, 60)}…` : text}</Text>

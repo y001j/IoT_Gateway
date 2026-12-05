@@ -20,9 +20,9 @@ interface Props {
   onRecords: (id: DeviceIdentity) => void;
 }
 
-function displayValue(value: unknown) {
+function displayValue(value: unknown, name: string) {
   if (typeof value === 'boolean') return value ? '开（true）' : '关（false）';
-  return value === '' ? '（空字符串）' : formatPointValue(value) || '—';
+  return value === '' ? '（空字符串）' : formatPointValue(value, name) || '—';
 }
 
 function TargetValue({ point, id, onClose, onComplete }: {
@@ -56,7 +56,7 @@ function TargetValue({ point, id, onClose, onComplete }: {
         { label: '适配器实例', children: id.adapter },
         { label: '设备 ID', children: id.device_id },
         { label: '点位', children: point.key },
-        { label: '最近采集', children: point.sample ? `${displayValue(point.sample.value)} · ${localTime(point.sample.timestamp)}${point.stale ? '（已过期）' : ''}` : '暂无数据' },
+        { label: '最近采集', children: point.sample ? `${displayValue(point.sample.value, point.key)} · ${localTime(point.sample.timestamp)}${point.stale ? '（已过期）' : ''}` : '暂无数据' },
       ]} />
       <label className="device-input-label" htmlFor="command-target-value">目标值 {formatRange(point) && `（${formatRange(point)}）`}</label>
       {point.data_type === 'bool'
@@ -139,7 +139,7 @@ export default function DeviceDetails({ target, isAdmin, canControl, onClose, on
       {p.description && <Typography.Text type="secondary">{p.description}</Typography.Text>}
       <Typography.Text type="secondary">{pointTypes[p.data_type] ?? p.data_type}</Typography.Text>
     </Space> },
-    { title: '最近值', width: 135, render: (_, p) => <span className="device-value">{p.sample ? displayValue(p.sample.value) : '—'}</span> },
+    { title: '最近值', width: 135, render: (_, p) => <span className="device-value">{p.sample ? displayValue(p.sample.value, p.key) : '—'}</span> },
     { title: '采集时间', width: 195, render: (_, p) => <Space size={2} direction="vertical">
       <span>{localTime(p.sample?.timestamp)}</span>
       {pointQuality(p)}
@@ -191,7 +191,7 @@ export default function DeviceDetails({ target, isAdmin, canControl, onClose, on
                 <li className="device-point-mobile" key={p.key}>
                   <div className="device-point-heading"><strong>{p.key}</strong>{pointOperation(p)}</div>
                   {p.description && <Typography.Text type="secondary">{p.description}</Typography.Text>}
-                  <span className="device-value">{p.sample ? displayValue(p.sample.value) : '—'}</span>
+                  <span className="device-value">{p.sample ? displayValue(p.sample.value, p.key) : '—'}</span>
                   <Typography.Text type="secondary">{pointTypes[p.data_type] ?? p.data_type} · {localTime(p.sample?.timestamp)}</Typography.Text>
                   <div>{pointQuality(p)}</div>
                 </li>

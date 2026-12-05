@@ -1453,7 +1453,7 @@ func (h *BuiltinAlertHandler) parseMessageTemplate(templateStr string, point mod
 		"{{.RuleID}}":    rule.ID,
 		"{{.DeviceID}}":  point.DeviceID,
 		"{{.Key}}":       point.Key,
-		"{{.Value}}":     displayValue(point.Value),
+		"{{.Value}}":     displayValue(point.Value, point.Key),
 		"{{.Type}}":      string(point.Type),
 		"{{.Timestamp}}": point.Timestamp.Format("2006-01-02 15:04:05"),
 	}
@@ -1475,22 +1475,29 @@ func (h *BuiltinAlertHandler) parseMessageTemplate(templateStr string, point mod
 	return message
 }
 
-// displayValue 告警文字里的数值最多保留 2 位小数（只影响文字，告警的 value 字段仍是原值）
-func displayValue(v interface{}) string {
+// 经纬度的数据键或字段路径
+var coordinateName = regexp.MustCompile(`(?i)((^|[._\s-])(lat|lng|lon|latitude|longitude)|纬度|经度)$`)
+
+// displayValue 告警文字里的数值最多保留 2 位小数，经纬度 6 位（只影响文字，告警的 value 字段仍是原值）
+func displayValue(v interface{}, name string) string {
+	scale := 100.0
+	if coordinateName.MatchString(name) {
+		scale = 1e6
+	}
 	switch f := v.(type) {
 	case float64:
-		v = round2(f)
+		v = roundTo(f, scale)
 	case float32:
-		v = round2(float64(f))
+		v = roundTo(float64(f), scale)
 	}
 	return fmt.Sprintf("%v", v)
 }
 
-func round2(f float64) float64 {
+func roundTo(f, scale float64) float64 {
 	if f == math.Trunc(f) || math.IsNaN(f) {
 		return f
 	}
-	return math.Round(f*100)/100 + 0 // + 0 把 -0 变成 0
+	return math.Round(f*scale)/scale + 0 // + 0 把 -0 变成 0
 }
 
 // replaceNestedValuePaths 处理嵌套值路径的替换，支持{{.value.field}}格式
@@ -1510,7 +1517,7 @@ func (h *BuiltinAlertHandler) replaceNestedValuePaths(message string, value inte
 		// 尝试从value中提取字段值
 		fieldValue := h.extractFieldFromValue(value, fieldPath)
 		if fieldValue != nil {
-			message = strings.ReplaceAll(message, placeholder, displayValue(fieldValue))
+			message = strings.ReplaceAll(message, placeholder, displayValue(fieldValue, fieldPath))
 		}
 	}
 
@@ -1920,7 +1927,7 @@ func (h *BuiltinAlertHandler) sendSMSAlert(ctx context.Context, alert *Alert, co
 // alertTemplate 替换邮件主题中的变量
 func alertTemplate(tpl string, a *Alert) string {
 	return strings.NewReplacer("{{.Level}}", a.Level, "{{.RuleName}}", a.RuleName, "{{.RuleID}}", a.RuleID,
-		"{{.DeviceID}}", a.DeviceID, "{{.Key}}", a.Key, "{{.Message}}", a.Message, "{{.Value}}", displayValue(a.Value)).Replace(tpl)
+		"{{.DeviceID}}", a.DeviceID, "{{.Key}}", a.Key, "{{.Message}}", a.Message, "{{.Value}}", displayValue(a.Value, a.Key)).Replace(tpl)
 }
 
 func alertEmailBody(a *Alert) string {
