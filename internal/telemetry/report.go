@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"time"
 
@@ -21,7 +18,7 @@ import (
 // SignatureHeader 请求体的 ed25519 签名（base64）
 const SignatureHeader = "X-Telemetry-Signature"
 
-// Deployment 部署概况。只有类型和数量，不含名称、地址、口令或测点数据
+// Deployment 部署概况。除本机网卡地址外只有类型和数量，不含配置里的名称、地址、口令或测点数据
 type Deployment struct {
 	Version       string         `json:"version"`
 	UptimeSeconds int64          `json:"uptime_seconds"`
@@ -29,6 +26,7 @@ type Deployment struct {
 	Adapters      map[string]int `json:"adapters"`
 	Sinks         map[string]int `json:"sinks"`
 	Features      []string       `json:"features"`
+	LocalIPs      []string       `json:"local_ips"`
 }
 
 // Report 一次上报的全部内容
@@ -93,31 +91,19 @@ func DeploymentFromConfig(v *viper.Viper) Deployment {
 // NewReport 组装一次上报
 func NewReport(id Identity, hardware Hardware, deployment Deployment) Report {
 	public, _ := id.key().Public().(ed25519.PublicKey)
+	deployment.LocalIPs = LocalIPs()
 	return Report{
 		Schema: 1, InstallID: id.InstallID, PublicKey: base64.StdEncoding.EncodeToString(public),
 		Hardware: hardware, Deployment: deployment,
 	}
 }
 
-func newClient(cfg Config) (*http.Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.CACert != "" {
-		pem, err := os.ReadFile(cfg.CACert) // #nosec G304 -- 路径来自本机配置
-		if err != nil {
-			return nil, fmt.Errorf("读取 telemetry.ca_cert: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("telemetry.ca_cert 中没有证书")
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	}
+func newClient() *http.Client {
 	return &http.Client{
-		Transport: transport,
-		Timeout:   15 * time.Second,
+		Timeout: 15 * time.Second,
 		// 不跟随重定向，避免数据被转发到别处
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, nil
+	}
 }
 
 func send(ctx context.Context, client *http.Client, endpoint string, id Identity, report Report) error {

@@ -20,7 +20,7 @@ import (
 	"github.com/shirou/gopsutil/v3/mem"
 )
 
-// Hardware 硬件和系统信息。不包含主机名、IP、MAC 或序列号原文
+// Hardware 硬件和系统信息。不包含主机名、MAC 或序列号原文
 type Hardware struct {
 	// Fingerprint 硬件固有标识的哈希，同一块硬件重装系统后不变
 	Fingerprint       string `json:"fingerprint"`

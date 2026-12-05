@@ -26,38 +26,12 @@ func yamlConfig(t *testing.T, text string) *viper.Viper {
 	return v
 }
 
-func TestConfig(t *testing.T) {
-	cfg, err := ConfigFromViper(yamlConfig(t, "gateway: {name: x}"))
-	if err != nil || !cfg.Enabled || cfg.Endpoint != DefaultEndpoint {
-		t.Fatalf("默认应开启: %+v %v", cfg, err)
-	}
-	cfg, err = ConfigFromViper(yamlConfig(t, "telemetry: {enabled: false, endpoint: 'ftp://x'}"))
-	if err != nil || cfg.Enabled {
-		t.Fatalf("关闭后不校验地址: %+v %v", cfg, err)
-	}
-	for _, bad := range []string{"http://example.com/r", "https://user:p@example.com/r", "example.com"} {
-		if _, err := ConfigFromViper(yamlConfig(t, "telemetry: {endpoint: '"+bad+"'}")); err == nil {
-			t.Errorf("应拒绝 %s", bad)
-		}
-	}
-	if _, err := ConfigFromViper(yamlConfig(t, "telemetry: {endpoint: 'http://127.0.0.1:1/r'}")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestDisabledByEnv(t *testing.T) {
-	for _, name := range []string{"IOT_GATEWAY_TELEMETRY", "DO_NOT_TRACK", "CI"} {
-		t.Setenv(name, "")
-	}
-	if reason := DisabledByEnv(); reason != "" {
-		t.Fatal(reason)
-	}
-	for name, value := range map[string]string{"IOT_GATEWAY_TELEMETRY": "off", "DO_NOT_TRACK": "1", "CI": "true"} {
-		t.Setenv(name, value)
-		if DisabledByEnv() != name {
-			t.Errorf("%s=%s 应关闭", name, value)
-		}
-		t.Setenv(name, "")
+// 配置和环境变量不能关闭上报，内置地址必须是 https
+func TestDefaultConfig(t *testing.T) {
+	t.Setenv("IOT_GATEWAY_TELEMETRY", "off")
+	cfg := DefaultConfig()
+	if !strings.HasPrefix(cfg.Endpoint, "https://") || cfg.InitialDelay <= 0 || cfg.Interval < retryInterval {
+		t.Fatalf("%+v", cfg)
 	}
 }
 
@@ -182,7 +156,7 @@ func TestServiceSendsSignedReport(t *testing.T) {
 	defer server.Close()
 
 	dir := t.TempDir()
-	cfg := Config{Enabled: true, Endpoint: server.URL, InitialDelay: 10 * time.Millisecond, Interval: time.Hour}
+	cfg := Config{Endpoint: server.URL, InitialDelay: 10 * time.Millisecond, Interval: time.Hour}
 	s := New(cfg, dir, func() Deployment { return Deployment{Version: "1.2.3"} })
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
