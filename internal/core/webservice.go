@@ -43,10 +43,18 @@ type WebConfig struct {
 	} `mapstructure:"cors"`
 }
 
+// loadWebConfig 读取 web_ui 配置。没写的安全项使用默认值；
+// 先填默认值再解析，显式写的 0 仍然生效（max_login_attempts: 0 表示不限制）
+func loadWebConfig(v *viper.Viper) (WebConfig, error) {
+	config := WebConfig{Auth: models.AuthConfig{MaxLoginAttempts: 5, PasswordMinLength: 6}}
+	err := v.UnmarshalKey("web_ui", &config)
+	return config, err
+}
+
 // NewWebService creates a new web service instance
 func NewWebService(viper *viper.Viper, pluginMgr *plugin.Manager, ruleMgr rules.RuleManager, natsConn *nats.Conn, metrics *metrics.LightweightMetrics) (*WebService, error) {
-	var config WebConfig
-	if err := viper.UnmarshalKey("web_ui", &config); err != nil {
+	config, err := loadWebConfig(viper)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse web config: %w", err)
 	}
 
