@@ -67,6 +67,8 @@ web_ui:
   host: 127.0.0.1
   port: 8081
   auth:
+    token_duration: "24h"
+    refresh_duration: "168h"
     password_min_length: 12
     max_login_attempts: 5
     lockout_duration: 15m

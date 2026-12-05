@@ -288,6 +288,9 @@ jobs:
         path: web/frontend/dist/
 
     - name: Build binaries
+      env:
+        # 统一静态链接：否则 linux/amd64 在构建机上原生编译时启用 CGO，要求较新的 glibc
+        CGO_ENABLED: '0'
       run: |
         # 版本号取自 tag（v2.0.0 -> 2.0.0），写入二进制
         LDFLAGS="-s -w -X github.com/y001j/iot-gateway/internal/core.BuildVersion=${GITHUB_REF_NAME#v}"
