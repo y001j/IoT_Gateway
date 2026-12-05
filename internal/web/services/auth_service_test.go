@@ -103,3 +103,25 @@ func TestDataDir(t *testing.T) {
 		t.Fatalf("环境变量未生效")
 	}
 }
+
+// 有 auth 段但没写有效期（或整个段没写）时，令牌不能签发即过期
+func TestZeroTokenDurationsFallBackToDefaults(t *testing.T) {
+	t.Setenv("IOT_GATEWAY_DATA_DIR", t.TempDir())
+	t.Setenv("IOT_GATEWAY_ADMIN_PASSWORD", "env-admin-pass")
+	cfg := &models.AuthConfig{}
+	svc := NewAuthService(NewMemoryStore(), cfg)
+
+	resp, err := svc.Login(&models.LoginRequest{Username: "admin", Password: "env-admin-pass", Remember: true})
+	if err != nil {
+		t.Fatalf("登录失败: %v", err)
+	}
+	if left := time.Until(resp.ExpiresAt); left < 23*time.Hour {
+		t.Fatalf("会话有效期应默认为 24 小时，实际 %v", left)
+	}
+	if _, err := svc.ValidateToken(resp.Token); err != nil {
+		t.Fatalf("刚签发的令牌应有效: %v", err)
+	}
+	if cfg.TokenDuration != 0 {
+		t.Fatal("不应修改调用方的配置")
+	}
+}

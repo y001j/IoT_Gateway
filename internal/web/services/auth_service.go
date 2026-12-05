@@ -41,6 +41,12 @@ func DataDir() string {
 	return "./data"
 }
 
+// 令牌有效期的默认值
+const (
+	defaultTokenDuration   = 24 * time.Hour
+	defaultRefreshDuration = 7 * 24 * time.Hour
+)
+
 // authService 认证服务实现
 type authService struct {
 	store     models.UserStore
@@ -58,8 +64,8 @@ func NewAuthService(store models.UserStore, config *models.AuthConfig) AuthServi
 	if config == nil {
 		config = &models.AuthConfig{
 			JWTSecret:         "your-secret-key-change-in-production",
-			TokenDuration:     24 * time.Hour,
-			RefreshDuration:   7 * 24 * time.Hour,
+			TokenDuration:     defaultTokenDuration,
+			RefreshDuration:   defaultRefreshDuration,
 			MaxLoginAttempts:  5,
 			LockoutDuration:   15 * time.Minute,
 			EnableTwoFactor:   false,
@@ -77,6 +83,14 @@ func NewAuthService(store models.UserStore, config *models.AuthConfig) AuthServi
 			log.Warn().Msg("web_ui.auth.jwt_secret 未配置或使用了不安全的默认值，已使用自动生成的随机密钥（保存在数据目录 .jwt_secret）")
 		}
 		cfgCopy.JWTSecret = secret
+	}
+	// 配置里没写有效期时用默认值，否则令牌签发即过期。
+	// Web 服务总是传入配置结构体，不能只依赖上面 config == nil 的默认值
+	if cfgCopy.TokenDuration <= 0 {
+		cfgCopy.TokenDuration = defaultTokenDuration
+	}
+	if cfgCopy.RefreshDuration <= 0 {
+		cfgCopy.RefreshDuration = defaultRefreshDuration
 	}
 	config = &cfgCopy
 
