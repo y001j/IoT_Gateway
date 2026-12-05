@@ -8,7 +8,7 @@
 
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue.svg)](https://golang.org)
 [![React Version](https://img.shields.io/badge/React-18+-blue.svg)](https://reactjs.org)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL--3.0%20%2F%20Commercial-blue.svg)](LICENSING.md)
 
 **📖 Language Versions**: [🇨🇳 中文](README.md) | [🇺🇸 English](README_EN.md)
 
@@ -289,7 +289,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Dual-licensed: [AGPL-3.0](LICENSE) or a commercial license, see [LICENSING.md](LICENSING.md). Versions released before the switch to AGPL-3.0 remain under MIT.
 
 ## Acknowledgements
 

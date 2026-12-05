@@ -1,6 +1,7 @@
 {
   "name": "iot-gateway-web-frontend",
   "version": "1.0.0",
+  "license": "AGPL-3.0-only",
   "description": "IoT Gateway Web管理界面前端",
   "private": true,
   "scripts": {
