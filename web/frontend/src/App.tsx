@@ -16,6 +16,7 @@ const AlertsPage = React.lazy(() => import('./pages/AlertsPage').then(module => 
 const MonitoringPage = React.lazy(() => import('./pages/MonitoringPage'));
 const HistoryPage = React.lazy(() => import('./pages/HistoryPage'));
 const ControlPage = React.lazy(() => import('./pages/ControlPage'));
+const LicensePage = React.lazy(() => import('./pages/LicensePage'));
 
 import './App.css';
 
@@ -172,6 +173,11 @@ function App() {
                 <Route path="control" element={
                   <Suspense fallback={<PageLoader />}>
                     <ControlPage />
+                  </Suspense>
+                } />
+                <Route path="license" element={
+                  <Suspense fallback={<PageLoader />}>
+                    <LicensePage />
                   </Suspense>
                 } />
                 <Route path="system" element={

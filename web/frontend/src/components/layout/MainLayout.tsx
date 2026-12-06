@@ -7,6 +7,7 @@ import {
   DashboardOutlined,
   DeploymentUnitOutlined,
   DownOutlined,
+  SafetyCertificateOutlined,
   LineChartOutlined,
   LogoutOutlined,
   MenuOutlined,
@@ -17,8 +18,11 @@ import {
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { authService } from '../../services/authService';
 import { useAuthStore } from '../../store/authStore';
+import { useLicenseAvailable } from '../../hooks/useLicenseAvailable';
 
-const groups = [
+const licenseItem = { to: '/license', label: '授权', icon: SafetyCertificateOutlined };
+
+const baseGroups = [
   {
     label: '运行监控',
     items: [
@@ -39,7 +43,13 @@ const groups = [
   },
 ];
 
-function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+// 授权页只在商业版（有授权接口）且是管理员时出现在“网关配置”里
+function withLicense(show: boolean) {
+  if (!show) return baseGroups;
+  return baseGroups.map((g) => (g.label === '网关配置' ? { ...g, items: [...g.items, licenseItem] } : g));
+}
+
+function Navigation({ onNavigate, groups }: { onNavigate?: () => void; groups: typeof baseGroups }) {
   return (
     <nav className="console-nav" aria-label="主导航">
       {groups.map((group) => (
@@ -62,6 +72,7 @@ export default function MainLayout() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
   const user = useAuthStore((state) => state.user);
+  const groups = withLicense(useLicenseAvailable(user?.role === 'admin'));
   const active = groups.flatMap((group) => group.items).find(({ to }) => to === pathname);
   const pageTitle = active?.label ?? '仪表盘';
 
@@ -86,7 +97,7 @@ export default function MainLayout() {
           <img src="/logo-mark.svg" alt="" width={36} height={36} />
           <span><strong>麦恩数驿</strong><small>Maien Relay</small></span>
         </Link>
-        <Navigation />
+        <Navigation groups={groups} />
       </aside>
       <div className="console-main">
         <header className="console-topbar">
@@ -130,7 +141,7 @@ export default function MainLayout() {
             });
           }
         }}>
-        <Navigation onNavigate={() => setMenuOpen(false)} />
+        <Navigation groups={groups} onNavigate={() => setMenuOpen(false)} />
       </Drawer>
     </div>
   );
