@@ -13,8 +13,8 @@ import (
 
 	"github.com/goburrow/modbus"
 	"github.com/y001j/IoT_Gateway/internal/config"
-	"github.com/y001j/IoT_Gateway/internal/model"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 // fakeClient 模拟一条总线上的 Modbus 从站：寄存器和线圈保存在内存中（顶层字段是 1 号从站的数据，

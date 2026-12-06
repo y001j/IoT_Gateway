@@ -18,9 +18,9 @@ import (
 	"github.com/spf13/viper"
 	"github.com/y001j/IoT_Gateway/internal/plugin"
 	"github.com/y001j/IoT_Gateway/internal/simulator"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
 	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
 	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 func TestDeviceControlWithSimulator(t *testing.T) {

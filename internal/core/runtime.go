@@ -18,15 +18,15 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
 	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/northbound"
 	"github.com/y001j/IoT_Gateway/internal/plugin"
 	"github.com/y001j/IoT_Gateway/internal/rules"
 	"github.com/y001j/IoT_Gateway/internal/rules/actions"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
 	"github.com/y001j/IoT_Gateway/internal/storage"
 	"github.com/y001j/IoT_Gateway/internal/video"
 	webmodels "github.com/y001j/IoT_Gateway/internal/web/models"
 	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 type Service interface {

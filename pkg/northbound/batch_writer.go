@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // BatchWriter 同步写入接口（本地暂存/断网续传使用）。

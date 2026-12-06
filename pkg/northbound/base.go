@@ -11,7 +11,7 @@ import (
 
 	//"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // SinkStats 定义了连接器的统计信息

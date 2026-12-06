@@ -14,8 +14,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/model"
-	"github.com/y001j/IoT_Gateway/internal/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
 )
 
 var (

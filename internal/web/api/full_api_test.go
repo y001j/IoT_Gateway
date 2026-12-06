@@ -13,12 +13,12 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
 	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/model"
 	"github.com/y001j/IoT_Gateway/internal/plugin"
 	"github.com/y001j/IoT_Gateway/internal/rules"
 	"github.com/y001j/IoT_Gateway/internal/testutil"
 	"github.com/y001j/IoT_Gateway/internal/web/models"
 	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // newNATSRouter 创建带 NATS、指标服务的完整路由（启用告警集成、适配器监控、WebSocket 实时推送）

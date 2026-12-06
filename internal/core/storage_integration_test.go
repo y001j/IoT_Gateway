@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
-	"github.com/y001j/IoT_Gateway/internal/northbound"
 	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
 )
 
 // outageSink 模拟可能断线的云端目标

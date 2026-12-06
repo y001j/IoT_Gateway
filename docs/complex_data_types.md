@@ -1,6 +1,6 @@
 # 复合数据类型
 
-除了 `int`、`float`、`bool`、`string`、`binary`，数据点的值还可以是复合类型（定义在 `internal/model/point.go`）。规则引擎可以在条件、表达式、转换和聚合中访问它们的子字段。`rules/composite/` 下有对应的示例规则。
+除了 `int`、`float`、`bool`、`string`、`binary`，数据点的值还可以是复合类型（定义在 `pkg/model/point.go`）。规则引擎可以在条件、表达式、转换和聚合中访问它们的子字段。`rules/composite/` 下有对应的示例规则。
 
 ## 1. 类型和结构
 

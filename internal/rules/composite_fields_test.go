@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // TestEvaluatorCompositeFields 条件中访问复合数据的子字段（<前缀>.<字段>）

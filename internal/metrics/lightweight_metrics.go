@@ -13,8 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 	"github.com/y001j/IoT_Gateway/internal/monitoring"
-	"github.com/y001j/IoT_Gateway/internal/northbound"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 // MetricsProvider 定义了metrics提供者接口

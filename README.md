@@ -204,8 +204,8 @@ flowchart TB
 |---|---|---|
 | 核心运行时 | `internal/core` | [核心运行时](docs/core_runtime.md) |
 | 插件管理器 | `internal/plugin` | [插件管理器](docs/plugin_manager.md) |
-| 南向适配器 | `internal/southbound` | [Modbus 适配器](docs/modbus_adapter.md) |
-| 北向连接器 | `internal/northbound` | [插件管理器](docs/plugin_manager.md#1-实例和插件类型) |
+| 南向适配器 | `pkg/southbound`（接口）、`internal/southbound/`（内置适配器） | [Modbus 适配器](docs/modbus_adapter.md) |
+| 北向连接器 | `pkg/northbound`（接口）、`internal/northbound/`（内置连接器） | [插件管理器](docs/plugin_manager.md#1-实例和插件类型) |
 | 规则引擎 | `internal/rules` | [规则引擎](docs/rule_engine.md) |
 | 本地暂存 | `internal/storage` | [本地暂存](docs/design_local_storage.md) |
 | Web 服务 | `internal/web` | |

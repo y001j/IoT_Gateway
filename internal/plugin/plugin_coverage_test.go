@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/model"
 	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 func TestLoaderBuiltinGoAndErrorPaths(t *testing.T) {

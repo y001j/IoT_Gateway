@@ -13,8 +13,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
 
-	"github.com/y001j/IoT_Gateway/internal/northbound"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 // SecretMask 配置接口中隐藏敏感字段使用的占位值

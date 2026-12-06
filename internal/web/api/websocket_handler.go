@@ -16,9 +16,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/model"
 	"github.com/y001j/IoT_Gateway/internal/web/models"
 	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // SmartThrottler 智能限流器

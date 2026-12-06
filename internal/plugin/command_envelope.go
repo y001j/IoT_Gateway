@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 var (

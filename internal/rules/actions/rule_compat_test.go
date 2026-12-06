@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
 	"github.com/y001j/IoT_Gateway/internal/rules"
 	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 func execTransform(t *testing.T, point model.Point, cfg map[string]interface{}) (model.Point, *rules.ActionResult) {

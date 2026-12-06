@@ -12,11 +12,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/model"
-	"github.com/y001j/IoT_Gateway/internal/northbound"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
 	"github.com/y001j/IoT_Gateway/internal/testutil"
 	_ "github.com/y001j/IoT_Gateway/internal/testutil/testadapter"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 
 	// 注册内置适配器，用于校验仓库中的真实配置文件
 	_ "github.com/y001j/IoT_Gateway/internal/southbound/http"

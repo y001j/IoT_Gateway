@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 func TestDeviceCommandEnvelopeSurvivesRetryAndRestart(t *testing.T) {

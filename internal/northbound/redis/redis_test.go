@@ -3,7 +3,7 @@ package redis
 import (
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 func TestFormatKey(t *testing.T) {

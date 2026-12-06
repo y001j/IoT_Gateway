@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // Evaluator 条件评估器

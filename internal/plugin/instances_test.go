@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/model"
 	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
-	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 // startFailAdapter 初始化成功、启动失败
