@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // 动作的执行选项 async / timeout / retry（以前只是定义了字段，规则引擎从不使用）。

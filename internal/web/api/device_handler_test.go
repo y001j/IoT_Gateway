@@ -16,11 +16,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/simulator"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/simulator"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 func TestDeviceControlWithSimulator(t *testing.T) {

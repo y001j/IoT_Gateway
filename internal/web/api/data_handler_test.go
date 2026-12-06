@@ -17,12 +17,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/storage"
-	"github.com/y001j/iot-gateway/internal/testutil"
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/storage"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // 插件管理器必须实现 StorageProvider，否则 Web 层拿不到本地暂存服务

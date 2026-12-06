@@ -4,11 +4,11 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 
 	"github.com/gin-gonic/gin"
-	"github.com/y001j/iot-gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
 )
 
 // PluginHandler 插件处理器

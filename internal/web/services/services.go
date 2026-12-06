@@ -5,12 +5,12 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/metrics"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/metrics"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/video"
 )
 
 // Services 服务容器

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/simulator"
-	"github.com/y001j/iot-gateway/internal/southbound/modbus"
+	"github.com/y001j/IoT_Gateway/internal/simulator"
+	"github.com/y001j/IoT_Gateway/internal/southbound/modbus"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // config.yaml 中的 modbus_demo 实例连接模拟器后能采集和写入

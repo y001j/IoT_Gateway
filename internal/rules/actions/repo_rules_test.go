@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/rules"
 )
 
 // 仓库 rules/ 中的每条规则在注册了动作配置校验（本包 init）后仍然合法。

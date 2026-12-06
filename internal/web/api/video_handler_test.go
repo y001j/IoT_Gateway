@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/video"
 )
 
 type fakeVideo struct {

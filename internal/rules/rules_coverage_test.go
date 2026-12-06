@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 func TestExpressionFunctionsDescribed(t *testing.T) {

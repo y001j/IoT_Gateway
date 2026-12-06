@@ -3,7 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/y001j/iot-gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/internal/utils"
 	"math"
 	"net/http"
 	"strconv"
@@ -16,9 +16,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // SmartThrottler 智能限流器

@@ -10,9 +10,9 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/northbound"
-	"github.com/y001j/iot-gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
 )
 
 func init() {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // AlertResolvedSubject 告警恢复事件的主题（配置了 resolve_on_recover 的告警在条件不再成立时发布）

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 // 内嵌 NATS 的 MQTT 充当云端：MQTT 主题 a/b 对应 NATS 主题 a.b

@@ -16,13 +16,13 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/metrics"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/testutil"
-	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/metrics"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	_ "github.com/y001j/IoT_Gateway/internal/testutil/testadapter"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // ---------- 用户存储：内存实现和 SQLite 实现行为一致 ----------

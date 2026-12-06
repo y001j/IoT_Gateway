@@ -13,12 +13,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/testutil"
-	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	_ "github.com/y001j/IoT_Gateway/internal/testutil/testadapter"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 )
 
 // newPluginRouter 创建带一个运行中的 test_source 适配器的路由

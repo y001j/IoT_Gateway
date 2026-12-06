@@ -10,7 +10,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // broker 重启后应自动重连并恢复订阅，连接状态随之变化

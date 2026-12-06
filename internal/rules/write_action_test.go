@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 func reason(res *ActionResult) interface{} {

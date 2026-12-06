@@ -11,7 +11,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/config"
+	"github.com/y001j/IoT_Gateway/internal/config"
 )
 
 // Control 接收云平台的观看指令并上报摄像头状态（配置段 video.control，不配置时只能本地操作）。

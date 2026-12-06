@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 
-	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/rules"
 )
 
 // RuleService 规则服务接口

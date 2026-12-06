@@ -74,7 +74,7 @@ export function flowSummary(metrics: FlowMetric[], device = 'all', key = 'all', 
   };
 }
 
-/** 按字段识别复合数据类型（与 internal/model 的结构一致；数组和向量都有 values，以 dimension / size 区分） */
+/** 按字段识别复合数据类型（与 pkg/model 的结构一致；数组和向量都有 values，以 dimension / size 区分） */
 export function detectCompositeType(obj: Record<string, unknown>): string {
   if (obj.latitude !== undefined && obj.longitude !== undefined) return 'location';
   if (obj.x !== undefined && obj.y !== undefined && obj.z !== undefined) return 'vector3d';

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/metrics"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/metrics"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 )
 
 // SystemAlertConfig 系统告警配置

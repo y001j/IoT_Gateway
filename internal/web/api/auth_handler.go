@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 
 	"github.com/gin-gonic/gin"
 )

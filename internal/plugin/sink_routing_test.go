@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/northbound"
+	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/pkg/northbound"
 
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 func TestParseSinkRouting(t *testing.T) {

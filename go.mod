@@ -1,4 +1,4 @@
-module github.com/y001j/iot-gateway
+module github.com/y001j/IoT_Gateway
 
 go 1.24.3
 

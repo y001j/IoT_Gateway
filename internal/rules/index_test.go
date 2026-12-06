@@ -3,7 +3,7 @@ package rules
 import (
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 func ids(rules []*Rule) []string {

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math"
 	"time"
-
-	"github.com/y001j/iot-gateway/internal/utils"
 )
 
 // RuleOutputHeader 标识由规则引擎发布的数据。
@@ -681,7 +679,7 @@ type Point struct {
 	Quality int `json:"quality"`
 
 	// Go 1.24安全标签容器：高性能分片锁标签系统
-	SafeTags *utils.ShardedTags `json:"-"`
+	SafeTags *ShardedTags `json:"-"`
 }
 
 // MarshalJSON 自定义JSON序列化，包含标签信息
@@ -742,7 +740,7 @@ func (p *Point) UnmarshalJSON(data []byte) error {
 
 	// 恢复标签信息
 	if len(temp.Tags) > 0 {
-		p.SafeTags = utils.NewShardedTagsFromMap(temp.Tags)
+		p.SafeTags = NewShardedTagsFromMap(temp.Tags)
 	} else {
 		p.SafeTags = nil
 	}
@@ -769,7 +767,7 @@ func NewPoint(key, deviceID string, value interface{}, dataType DataType) Point 
 		Type:      dataType,
 		Value:     value,
 		Quality:   0, // 默认为正常
-		SafeTags:  utils.NewShardedTags(0),
+		SafeTags:  NewShardedTags(0),
 	}
 }
 
@@ -782,7 +780,7 @@ func NewCompositePoint(key, deviceID string, compositeData CompositeData) Point 
 		Type:      compositeData.Type(),
 		Value:     compositeData,
 		Quality:   0,
-		SafeTags:  utils.NewShardedTags(0),
+		SafeTags:  NewShardedTags(0),
 	}
 
 	// 自动添加衍生值作为标签（使用SafeTags）
@@ -961,7 +959,7 @@ func (p *Point) GetVector3DData() (*Vector3D, error) {
 // AddTag 线程安全地添加标签
 func (p *Point) AddTag(key, value string) {
 	if p.SafeTags == nil {
-		p.SafeTags = utils.NewShardedTags(0)
+		p.SafeTags = NewShardedTags(0)
 	}
 	p.SafeTags.Set(key, value)
 }
@@ -985,7 +983,7 @@ func (p *Point) GetTagsCopy() map[string]string {
 // SetTagsSafe 线程安全地设置整个Tags map
 func (p *Point) SetTagsSafe(tags map[string]string) {
 	if p.SafeTags == nil {
-		p.SafeTags = utils.NewShardedTags(0)
+		p.SafeTags = NewShardedTags(0)
 	}
 	p.SafeTags.SetMultiple(tags)
 }

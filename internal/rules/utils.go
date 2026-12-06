@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // SafeValueForJSON 安全地转换值用于JSON序列化，防止并发访问问题
@@ -33,19 +33,19 @@ func SafeValueForJSON(value interface{}) interface{} {
 	case map[string]interface{}:
 		// 递归处理嵌套map，创建安全副本
 		return safeMapCopy(v)
-	case *utils.ShardedTags:
+	case *model.ShardedTags:
 		// Go 1.24安全方案：直接使用ShardedTags的安全接口
 		if v != nil {
 			return v.GetAll() // 天然线程安全，无concurrent map fatal风险
 		}
 		return make(map[string]string)
-	case **utils.ShardedTags:
+	case **model.ShardedTags:
 		// 双指针类型的ShardedTags
 		if v != nil && *v != nil {
 			return (*v).GetAll()
 		}
 		return make(map[string]string)
-	case utils.ShardedTags:
+	case model.ShardedTags:
 		// 值类型的ShardedTags
 		return v.GetAll()
 	case map[string]string:
@@ -107,7 +107,7 @@ func safeExtractMapForEventPublishing(original map[string]string) map[string]str
 	}
 
 	// Go 1.24安全解决方案：使用ShardedTags进行安全复制
-	shardedTags := utils.NewShardedTagsFromMap(original)
+	shardedTags := model.NewShardedTagsFromMap(original)
 	result := shardedTags.GetAll()
 
 	// 统计成功次数

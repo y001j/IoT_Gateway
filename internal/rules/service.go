@@ -18,8 +18,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/notify"
+	"github.com/y001j/IoT_Gateway/internal/notify"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // RuleEngineConfig 规则引擎配置

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/goburrow/modbus"
-	"github.com/y001j/iot-gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
 // newWriteAdapter 用真实的 Init 构造（校验写入配置），再换成模拟的客户端

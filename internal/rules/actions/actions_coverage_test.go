@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 // 窗口 > 100 时走批处理路径；以前批处理和直接模式只接受 float64，int 值从不参与统计，

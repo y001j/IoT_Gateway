@@ -1,0 +1,64 @@
+# 扩展网关（外部模块）
+
+外部模块（例如商业版）可以在开源核心之上构建自己的可执行文件，只依赖 `pkg/` 下的公开包。`internal/` 下的包不能被其他模块导入。
+
+## 公开的包
+
+| 包 | 用途 |
+|---|---|
+| `pkg/model` | 数据点 `Point`、复合类型、总线主题函数（`DataSubject` 等） |
+| `pkg/southbound` | 适配器接口 `Adapter`、`BaseAdapter`、`Writer`，`Register` 注册新类型 |
+| `pkg/northbound` | 连接器接口 `Sink`、`BatchWriter`、`HealthChecker`，`Register` 注册新类型 |
+| `pkg/gateway` | 程序入口 `Main` / `Options`；导入它即带入全部内置适配器和连接器 |
+
+## 最小示例
+
+```go
+package main
+
+import (
+	"github.com/gin-gonic/gin"
+
+	"github.com/y001j/IoT_Gateway/pkg/gateway"
+	_ "example.com/pro/adapters" // 在自己的 init 里调用 southbound.Register
+)
+
+func main() {
+	gateway.Main(gateway.Options{
+		Version: "1.0.0",
+		// 运行时创建之后、启动之前：注册额外的服务（rt.Bus 是消息总线连接）
+		OnRuntime: func(rt *gateway.Runtime) error {
+			rt.RegisterService(myService{})
+			return nil
+		},
+		// 追加 Web 接口，挂在 /api/v1/ext 下，已要求登录
+		ExtraRoutes: func(router gin.IRouter, deps gateway.RouteDeps) {
+			router.GET("/pro/status", statusHandler)
+			router.POST("/pro/reset", deps.RequireRole("admin"), resetHandler)
+		},
+	})
+}
+```
+
+- 命令行参数、配置文件和运行方式与开源版一致（`-config`、`-version`、`-telemetry-show`）。
+- 安装统计、断网续传、规则引擎等行为由开源核心提供，外部模块不能关闭安装统计。
+- 版本号也可以在构建时用 `-ldflags "-X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=…"` 注入。
+
+## 目前不能扩展的部分
+
+- **规则动作**：动作接口的签名用到 `internal/rules` 的类型，外部模块无法实现。需要在规则触发后执行自定义逻辑时，可以用 `OnRuntime` 注册一个订阅 `iot.alerts.>`、`iot.rules.>` 的服务。
+- **Web 前端页面**：只能追加后端接口；前端需要单独构建和托管。
+
+## 兼容性约定
+
+`pkg/` 下的导出符号是对外接口：
+
+- 小版本和补丁版本不做破坏性修改（不删除或改签名，不改变已有行为的语义）。
+- 破坏性修改只在大版本进行，并在发布说明中列出。
+- 新增能力优先用新的导出符号，不改动旧的。
+
+`internal/` 下的代码可以随时改动，外部模块不得依赖。
+
+## 许可证
+
+本项目按 AGPL-3.0 或商业授权提供（见 [LICENSING.md](../LICENSING.md)）。基于它构建并分发的程序是否需要开源，取决于所选的许可方式；需要闭源分发请先取得商业授权。

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 )
 
 func TestControlAccountIsScopedAndRevocable(t *testing.T) {

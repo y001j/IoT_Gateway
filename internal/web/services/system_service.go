@@ -2,15 +2,15 @@ package services
 
 import (
 	"fmt"
-	"github.com/y001j/iot-gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/internal/utils"
 	"io/ioutil"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/metrics"
-	"github.com/y001j/iot-gateway/internal/monitoring"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/metrics"
+	"github.com/y001j/IoT_Gateway/internal/monitoring"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 	"gopkg.in/yaml.v2"
 )
 

@@ -20,7 +20,7 @@ trap 'rm -rf "$stage"' EXIT
 
 cd "$repo"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 go build -trimpath \
-  -ldflags "-s -w -X github.com/y001j/iot-gateway/internal/core.BuildVersion=$version" -o "$stage/gateway" ./cmd/gateway
+  -ldflags "-s -w -X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=$version" -o "$stage/gateway" ./cmd/gateway
 (cd web/frontend && npm run build:check -- --outDir "$stage/web" --emptyOutDir)
 printf '{"version":"%s","target":"%s"}\n' "$version" "$target" > "$stage/release.json"
 bundle="$out/maien-gateway-$version-$target.tar.gz"

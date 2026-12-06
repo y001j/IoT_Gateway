@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/pkg/model"
 )
 
 type closingHandler struct{ closed int }

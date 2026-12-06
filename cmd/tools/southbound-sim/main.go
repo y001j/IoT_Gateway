@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/simulator"
+	"github.com/y001j/IoT_Gateway/internal/simulator"
 )
 
 type settings struct {
