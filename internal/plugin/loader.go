@@ -251,7 +251,7 @@ func (l *Loader) loadSidecar(meta Meta, path string) error {
 	cmd := exec.Command(path)
 
 	// 设置环境变量，特别是ISP端口
-	cmd.Env = os.Environ() // 继承系统环境变量
+	cmd.Env = childEnv(os.Environ()) // 继承系统环境变量，但去掉网关的口令、密钥和授权码
 	if meta.ISPPort > 0 {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("ISP_PORT=%d", meta.ISPPort))
 		log.Info().
