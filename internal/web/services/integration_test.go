@@ -808,14 +808,19 @@ func TestAlertIntegrationMergesRepeatedRuleAlerts(t *testing.T) {
 		l, _, _ := alerts.GetAlerts(&models.AlertListRequest{Page: 1, PageSize: 50, Source: "rule-engine"})
 		return l
 	}
+	// d2 最后发布，但告警是异步入库的：d1 合并完成时 d2 可能还没有处理，两者都出现后再检查数量
 	testutil.WaitFor(t, 3*time.Second, func() bool {
-		for _, a := range list() {
+		l := list()
+		if len(l) < 2 {
+			return false
+		}
+		for _, a := range l {
 			if a.Data["device_id"] == "d1" && a.Occurrences == 5 {
 				return true
 			}
 		}
 		return false
-	}, "d1 的 5 次触发应合并为一条告警")
+	}, "d1 的 5 次触发应合并为一条告警，d2 一条")
 	if l := list(); len(l) != 2 {
 		t.Fatalf("应只有 d1、d2 两条告警, got %d", len(l))
 	}
