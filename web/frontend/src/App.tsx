@@ -17,6 +17,7 @@ const MonitoringPage = React.lazy(() => import('./pages/MonitoringPage'));
 const HistoryPage = React.lazy(() => import('./pages/HistoryPage'));
 const ControlPage = React.lazy(() => import('./pages/ControlPage'));
 const LicensePage = React.lazy(() => import('./pages/LicensePage'));
+const UpgradePage = React.lazy(() => import('./pages/UpgradePage'));
 
 import './App.css';
 
@@ -178,6 +179,11 @@ function App() {
                 <Route path="license" element={
                   <Suspense fallback={<PageLoader />}>
                     <LicensePage />
+                  </Suspense>
+                } />
+                <Route path="upgrade" element={
+                  <Suspense fallback={<PageLoader />}>
+                    <UpgradePage />
                   </Suspense>
                 } />
                 <Route path="system" element={

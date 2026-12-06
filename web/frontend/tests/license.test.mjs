@@ -39,6 +39,7 @@ test('功能和来源的显示名', () => {
   assert.equal(featureLabel('video'), '视频推流');
   assert.equal(featureLabel('dlt645'), 'DL/T 645 电能表');
   assert.equal(featureLabel('s7'), '西门子 S7');
+  assert.equal(featureLabel('upgrade'), '在线升级');
   assert.equal(featureLabel('future'), 'future');
   assert.match(sourceLabel('env'), /MAIEN_LICENSE/);
   assert.equal(sourceLabel('other'), 'other');
