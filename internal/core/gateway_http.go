@@ -13,7 +13,6 @@ import (
 	"github.com/y001j/IoT_Gateway/internal/plugin"
 	"github.com/y001j/IoT_Gateway/internal/rules"
 	"github.com/y001j/IoT_Gateway/internal/utils"
-	"github.com/y001j/IoT_Gateway/internal/video"
 	"github.com/y001j/IoT_Gateway/pkg/southbound"
 )
 
@@ -143,14 +142,6 @@ func (rt *Runtime) HealthStatus() HealthReport {
 	}
 
 	for _, svc := range rt.Svcs {
-		// 视频异常只降级，不影响数据采集的可用性判断
-		if vs, ok := svc.(*video.Service); ok {
-			if healthy, msg := vs.Health(); healthy {
-				set("video", 0, msg)
-			} else {
-				set("video", 1, msg)
-			}
-		}
 		if rs, ok := svc.(*rules.RuleEngineService); ok {
 			if d := rs.GetDroppedPoints(); d > 0 {
 				set("rule_engine", 1, fmt.Sprintf("规则引擎过载，已丢弃 %d 个任务", d))

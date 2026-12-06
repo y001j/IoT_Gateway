@@ -17,7 +17,6 @@ import (
 	"github.com/y001j/IoT_Gateway/internal/metrics"
 	"github.com/y001j/IoT_Gateway/internal/plugin"
 	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/internal/video"
 	"github.com/y001j/IoT_Gateway/internal/web/api"
 	"github.com/y001j/IoT_Gateway/internal/web/models"
 	"github.com/y001j/IoT_Gateway/internal/web/services"
@@ -128,13 +127,6 @@ func (ws *WebService) SetHealthProvider(fn func() (string, []models.Check)) {
 		SetHealthProvider(func() (string, []models.Check))
 	}); ok {
 		s.SetHealthProvider(fn)
-	}
-}
-
-// SetVideoController 注入摄像头推流控制，在 Start 之前调用
-func (ws *WebService) SetVideoController(c video.Controller) {
-	if ws.services != nil {
-		ws.services.Video = c
 	}
 }
 

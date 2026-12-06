@@ -247,15 +247,6 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 				control.GET("/records", writers, controlHandler.getControlRecords)
 			}
 
-			// 摄像头按需推流（需要 video.enabled）
-			videoHandler := NewVideoHandler(svc)
-			videoGroup := protected.Group("/video")
-			{
-				videoGroup.GET("/cameras", videoHandler.ListCameras)
-				videoGroup.POST("/cameras/:name/start", op, videoHandler.StartStream)
-				videoGroup.POST("/cameras/:name/stop", op, videoHandler.StopStream)
-			}
-
 			devices := protected.Group("/devices")
 			{
 				devices.GET("", controlHandler.listDevices)

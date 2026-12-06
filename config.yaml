@@ -69,32 +69,6 @@ storage:
     default_limit: 1000      # 默认返回点数，超出时在网关端降采样
     timeout: "10s"
 
-# 摄像头按需推流（可选），说明见 docs/video.md。需要先安装 MediaMTX；修改后重启网关。
-# 摄像头地址和口令只写在现场配置里，不要提交到代码仓库。
-# video:
-#   enabled: true
-#   mediamtx_path: "/usr/local/bin/mediamtx"  # 默认在 PATH 中查找 mediamtx
-#   max_streams: 2              # 同时推流路数上限
-#   default_duration: "5m"      # 单次观看默认时长（要带单位）
-#   max_duration: "30m"         # 单次观看时长上限
-#   target:
-#     url: "rtmps://cloud.example.com:1936/租户/网关"  # 只支持 rtmps，摄像头名接在后面
-#     # username: "edge"        # 手动推流时填写；云平台的观看指令自带临时账号
-#     # password: "请修改"
-#     # fingerprint: ""         # 自签证书的 SHA256 指纹；云平台指令会带上
-#   cameras:
-#     - name: "door"            # 字母、数字、_、-
-#       source: "rtsp://用户:口令@摄像头IP:554/子码流路径"  # 建议 H.264 子码流
-#   # 接收云平台（IoT_Cloud）的观看指令；平台在创建网关时给出这一段，不需要远程观看时不要配置
-#   # control:
-#   #   broker: "ssl://cloud.example.com:8883"
-#   #   client_id: "租户-网关-video"   # 不能与 MQTT 连接器相同
-#   #   username: "租户/网关"
-#   #   password: "网关口令"
-#   #   topic_prefix: "v1/租户/网关"
-#   #   tls:
-#   #     ca_cert: "./certs/cloud-ca.pem"
-
 # 规则引擎配置
 rule_engine:
   enabled: true
