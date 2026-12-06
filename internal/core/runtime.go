@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog"
@@ -23,6 +24,7 @@ import (
 	"github.com/y001j/IoT_Gateway/internal/rules/actions"
 	"github.com/y001j/IoT_Gateway/internal/storage"
 	"github.com/y001j/IoT_Gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/web/api"
 	webmodels "github.com/y001j/IoT_Gateway/internal/web/models"
 	"github.com/y001j/IoT_Gateway/internal/web/services"
 	"github.com/y001j/IoT_Gateway/pkg/northbound"
@@ -113,7 +115,19 @@ func (rt *Runtime) handleNATSAsyncError(_ *nats.Conn, sub *nats.Subscription, er
 	ev.Int64("slow_consumer_events", rt.slowConsumerDrops.Load()).Msg("NATS异步错误（可能有消息被丢弃）")
 }
 
+// RuntimeOptions 外部模块（例如商业版）对运行时的定制
+type RuntimeOptions struct {
+	// ExtraRoutes 追加 Web 接口，挂在 /api/v1/ext 下，需要登录；web_ui 未启用时不生效
+	ExtraRoutes func(router gin.IRouter, deps api.RouteDeps)
+}
+
+// NewRuntime 读取配置并创建运行时
 func NewRuntime(cfgPath string) (*Runtime, error) {
+	return NewRuntimeWithOptions(cfgPath, RuntimeOptions{})
+}
+
+// NewRuntimeWithOptions 同 NewRuntime，并应用外部定制
+func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error) {
 	v := viper.New()
 	v.SetConfigFile(cfgPath)
 
@@ -428,6 +442,7 @@ func NewRuntime(cfgPath string) (*Runtime, error) {
 			}
 			// 运维接口同时由 Web 端口提供，部署时可以只开放一个端口
 			webService.SetOpsHandler(rt.GatewayHTTPHandler(v.GetString("web_ui.port")))
+			webService.SetExtraRoutes(opts.ExtraRoutes)
 			webService.SetHealthProvider(rt.healthChecks)
 			if videoService != nil {
 				webService.SetVideoController(videoService)

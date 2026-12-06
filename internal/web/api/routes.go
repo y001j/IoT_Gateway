@@ -20,6 +20,16 @@ type RouteOptions struct {
 	// OpsHandler 网关的运维接口（/health、/metrics、/info、/storage）。设置后这些路径也由 Web 端口提供，
 	// 部署时只需要开放一个端口（gateway.http_port 设为 0 可关闭单独的运维端口）
 	OpsHandler http.Handler
+	// ExtraRoutes 让外部模块（例如商业版）追加接口。路由组挂在 /api/v1/ext 下，
+	// 已经通过登录和会话校验；需要角色限制时使用 deps.RequireRole
+	ExtraRoutes func(router gin.IRouter, deps RouteDeps)
+}
+
+// RouteDeps 传给 ExtraRoutes 的依赖，只包含外部模块可以直接使用的类型
+type RouteDeps struct {
+	// RequireRole 返回要求指定角色之一（viewer、operator、admin）的中间件，admin 总是允许
+	RequireRole func(roles ...string) gin.HandlerFunc
+	NATS        *nats.Conn
 }
 
 // SetupRoutes 设置路由
@@ -97,6 +107,9 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 		op := middleware.RequireRole("operator")
 		// 通知渠道包含 webhook 地址、邮件密码等敏感信息，仅管理员可管理
 		adm := middleware.RequireRole("admin")
+		if opt.ExtraRoutes != nil {
+			opt.ExtraRoutes(protected.Group("/ext"), RouteDeps{RequireRole: middleware.RequireRole, NATS: natsConn})
+		}
 		{
 			// 认证相关（需要登录）
 			authProtected := protected.Group("/auth")

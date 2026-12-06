@@ -31,6 +31,7 @@ type WebService struct {
 	ruleEngineService *rules.RuleEngineService
 	natsConn          *nats.Conn
 	opsHandler        http.Handler // 网关运维接口，同时由 Web 端口提供
+	extraRoutes       func(gin.IRouter, api.RouteDeps)
 }
 
 type WebConfig struct {
@@ -113,6 +114,11 @@ func (ws *WebService) SetOpsHandler(h http.Handler) {
 	ws.opsHandler = h
 }
 
+// SetExtraRoutes 设置外部模块追加的接口，挂在 /api/v1/ext 下，在 Start 之前调用
+func (ws *WebService) SetExtraRoutes(fn func(gin.IRouter, api.RouteDeps)) {
+	ws.extraRoutes = fn
+}
+
 // SetHealthProvider 注入网关组件健康状态的来源
 func (ws *WebService) SetHealthProvider(fn func() (string, []models.Check)) {
 	if ws.services == nil {
@@ -181,7 +187,7 @@ func (ws *WebService) Start(ctx context.Context) error {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.SetupRoutes(router, ws.services, ws.natsConn, api.RouteOptions{AllowedOrigins: ws.config.CORS.AllowedOrigins, OpsHandler: ws.opsHandler, BuildVersion: BuildVersion})
+	api.SetupRoutes(router, ws.services, ws.natsConn, api.RouteOptions{AllowedOrigins: ws.config.CORS.AllowedOrigins, OpsHandler: ws.opsHandler, BuildVersion: BuildVersion, ExtraRoutes: ws.extraRoutes})
 
 	// 设置路由到服务器
 	ws.server.Handler = router
