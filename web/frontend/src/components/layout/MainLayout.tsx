@@ -7,6 +7,7 @@ import {
   DashboardOutlined,
   DeploymentUnitOutlined,
   DownOutlined,
+  CloudUploadOutlined,
   SafetyCertificateOutlined,
   LineChartOutlined,
   LogoutOutlined,
@@ -19,8 +20,10 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { authService } from '../../services/authService';
 import { useAuthStore } from '../../store/authStore';
 import { useLicenseAvailable } from '../../hooks/useLicenseAvailable';
+import { useUpgradeAvailable } from '../../hooks/useUpgradeAvailable';
 
 const licenseItem = { to: '/license', label: '授权', icon: SafetyCertificateOutlined };
+const upgradeItem = { to: '/upgrade', label: '升级', icon: CloudUploadOutlined };
 
 const baseGroups = [
   {
@@ -43,10 +46,11 @@ const baseGroups = [
   },
 ];
 
-// 授权页只在商业版（有授权接口）且是管理员时出现在“网关配置”里
-function withLicense(show: boolean) {
-  if (!show) return baseGroups;
-  return baseGroups.map((g) => (g.label === '网关配置' ? { ...g, items: [...g.items, licenseItem] } : g));
+// 授权页、升级页只在商业版（有对应接口）且是管理员时出现在“网关配置”里
+function withExtensions(license: boolean, upgrade: boolean) {
+  const extra = [...(license ? [licenseItem] : []), ...(upgrade ? [upgradeItem] : [])];
+  if (extra.length === 0) return baseGroups;
+  return baseGroups.map((g) => (g.label === '网关配置' ? { ...g, items: [...g.items, ...extra] } : g));
 }
 
 function Navigation({ onNavigate, groups }: { onNavigate?: () => void; groups: typeof baseGroups }) {
@@ -72,7 +76,10 @@ export default function MainLayout() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
   const user = useAuthStore((state) => state.user);
-  const groups = withLicense(useLicenseAvailable(user?.role === 'admin'));
+  const isAdmin = user?.role === 'admin';
+  const licenseAvailable = useLicenseAvailable(isAdmin);
+  const upgradeAvailable = useUpgradeAvailable(isAdmin);
+  const groups = withExtensions(licenseAvailable, upgradeAvailable);
   const active = groups.flatMap((group) => group.items).find(({ to }) => to === pathname);
   const pageTitle = active?.label ?? '仪表盘';
 
