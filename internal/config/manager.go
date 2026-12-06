@@ -140,12 +140,13 @@ func (m *Manager) GetViper() *viper.Viper {
 // notifyWatchers notifies all watchers for a key
 func (m *Manager) notifyWatchers(key string, value interface{}) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
+	callbacks := append([]func(interface{}){}, m.watchers[key]...)
+	m.mu.RUnlock()
 
-	if watchers, exists := m.watchers[key]; exists {
-		for _, callback := range watchers {
-			go callback(value)
-		}
+	// 在锁外按注册顺序同步调用：回调里可以再注册监视器而不会死锁；
+	// 不另起协程，否则先后两次变更的回调会乱序，调用方可能永远停在旧值上
+	for _, callback := range callbacks {
+		callback(value)
 	}
 }
 
@@ -214,12 +215,16 @@ func (h *hotReloadManager) startHotReload() error {
 		log.Info().Str("file", e.Name).Str("op", e.Op.String()).Msg("检测到配置文件变更")
 
 		// Notify all watchers
+		// viper 的监视协程按顺序处理事件，这里同步通知以保持变更顺序
 		h.manager.mu.RLock()
+		keys := make([]string, 0, len(h.manager.watchers))
 		for key := range h.manager.watchers {
-			value := h.manager.viper.Get(key)
-			go h.manager.notifyWatchers(key, value)
+			keys = append(keys, key)
 		}
 		h.manager.mu.RUnlock()
+		for _, key := range keys {
+			h.manager.notifyWatchers(key, h.manager.viper.Get(key))
+		}
 	})
 	h.manager.viper.WatchConfig()
 

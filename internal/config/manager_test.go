@@ -91,12 +91,14 @@ func TestConfigManagerHotReload(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	os.WriteFile(path, []byte("gateway:\n  id: gw-2\n"), 0o644)
+	// os.WriteFile 先截断再写入，文件监视可能先读到中间状态而多次回调，
+	// 所以等到最终的值出现，而不是等到第一次回调
 	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && atomic.LoadInt32(&called) == 0 {
+	for time.Now().Before(deadline) && last.Load() != "gw-2" {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if atomic.LoadInt32(&called) == 0 || last.Load() != "gw-2" {
-		t.Fatalf("配置变更后应通知 watcher, called=%d last=%v", called, last.Load())
+	if last.Load() != "gw-2" {
+		t.Fatalf("配置变更后应通知 watcher 并得到新值, called=%d last=%v", atomic.LoadInt32(&called), last.Load())
 	}
 	m.Hot().Disable()
 	if m.Hot().IsEnabled() {
