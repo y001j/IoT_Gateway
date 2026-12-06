@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply a Maien Relay upgrade or rollback requested from the Web UI
+ConditionPathExists=/var/lib/maien-gateway/upgrade/request.json
+
+[Service]
+Type=oneshot
+# upgrade 会停止并重新启动 maien-gateway.service，并等待新版本就绪（失败则自动回滚）
+TimeoutStartSec=900s
+ExecStart=/usr/local/sbin/maien-gatewayctl apply-request

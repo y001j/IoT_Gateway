@@ -83,6 +83,15 @@ sudo maien-gatewayctl restore /var/backups/maien-before-upgrade.tar.gz --confirm
 
 升级也接受 HTTPS 包和签名地址。工具先校验签名和 CPU 架构，再激活版本，检查目标版本的 `/ready`。升级失败时切回前一版本。断电留下未完成的事务时，启动前恢复前一软件版本或恢复操作前的目录。软件回退保留独立配置、规则和运行数据，跨版本数据结构变更须保持向后兼容。
 
+### 通过管理界面提交升级（需要管理界面提供上传功能的发行版）
+
+网关以普通账号运行，系统目录只读，不能自己安装版本。支持上传升级包的发行版（商业版）只做三件事：把包放进数据目录 `/var/lib/maien-gateway/upgrade/incoming/`，预先核对签名和架构，写一个申请文件 `request.json`。`maien-upgrade.path` 发现申请后启动 `maien-upgrade.service`，由 root 运行 `maien-gatewayctl apply-request`，执行的就是上面命令行的 `upgrade` / `rollback`：同样的签名校验、试运行、失败自动回退。结果写入 `/var/lib/maien-gateway/upgrade/status.json`，管理界面读取它显示。
+
+- 申请目录归网关账号所有，因此 `apply-request` 把里面的一切都当作不可信输入：只读固定文件名，不跟随符号链接，文件必须是网关账号拥有的普通文件并限制大小，先复制到只有 root 能写的目录再校验。包是否可信只取决于 `/opt/maien-gateway/release.pub` 的签名。
+- 升级过程中网关会重启，管理界面会短暂断开，之后读取 `status.json` 的 `phase`（`applying`、`succeeded`、`failed`；失败时 `reverted` 表示已回到原版本）。
+- 新安装的设备由 `install.sh` 一并安装这两个单元。**已经部署的设备**需要把新版 `gatewayctl.py` 复制为 `/usr/local/sbin/maien-gatewayctl`，把 `maien-upgrade.path`、`maien-upgrade.service` 复制到 `/etc/systemd/system/`，再执行 `systemctl daemon-reload && systemctl enable --now maien-upgrade.path`。
+- 管理界面里能申请的回退，范围与命令行 `rollback` 相同（任何已安装的版本）。
+
 备份会短暂停机，从同一时点获取配置、SQLite 和 JetStream，并生成 `.mac` 完整性文件。备份包含设备凭据和控制历史，两个文件应一同保管。当前恢复流程要求同一设备身份和本机备份密钥。恢复会注销现有会话，并暂停设备写入约 5 分钟，以等待恢复前仍有效的命令过期；恢复前应评估将被覆盖的数据。
 
 ## 5. 诊断和批量运维
