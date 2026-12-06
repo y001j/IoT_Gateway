@@ -112,6 +112,7 @@ func (s *AlertIntegrationService) Stop() error {
 			log.Warn().Err(err).Msg("取消NATS订阅失败")
 		}
 	}
+	s.subscriptions = nil // Stop 可重复调用
 
 	// 停止所有自动解决定时器
 	s.mu.Lock()

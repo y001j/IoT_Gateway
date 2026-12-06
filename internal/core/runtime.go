@@ -426,7 +426,7 @@ func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error
 		}
 	}
 
-	// 安装统计（默认开启，可关闭；未配置接收地址时不上报，见 docs/telemetry.md）
+	// 安装统计（强制上报，不能关闭，见 docs/telemetry.md）
 	rt.registerTelemetry(v)
 
 	// 注册Web服务（稍后在Start阶段获取规则管理器）

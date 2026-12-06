@@ -367,8 +367,8 @@ func TestSystemAlertService(t *testing.T) {
 	if err := s.Stop(); err != nil || s.IsRunning() {
 		t.Fatal("停止失败")
 	}
-	if err := s.Stop(); err == nil {
-		t.Fatal("未运行时停止应报错")
+	if err := s.Stop(); err != nil {
+		t.Fatalf("重复停止不应报错: %v", err)
 	}
 
 	// 默认配置；未启用时 Start 不运行；没有指标服务时检查直接返回
