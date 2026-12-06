@@ -16,6 +16,7 @@ import shutil
 import socket
 import ssl
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -55,11 +56,13 @@ def boot_id():
     return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, mode=None):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
         try:
             json.dump(value, temp)
             temp.flush()
+            if mode is not None:
+                os.chmod(temp.name, mode)
             os.fsync(temp.fileno())
             os.replace(temp.name, path)
             sync_dir(path.parent)
@@ -262,6 +265,109 @@ def upgrade(bundle, signature):
         sync_dir(releases)
     start_trial(version)
     print(f"Active release: {version}")
+
+
+# ---- Web 提交的升级申请 ------------------------------------------------------------------
+# 网关以普通账号运行且系统目录只读，不能自己安装版本。管理员在 Web 上传签名包后，网关只把文件放进
+# 数据目录的 upgrade/ 并写一个申请文件；maien-upgrade.path 发现申请后启动本命令，由 root 执行
+# 与命令行相同的 upgrade / rollback（签名校验、试运行、失败回滚都沿用上面的实现）。
+# 申请目录归网关账号所有，所以这里把里面的一切都当作不可信输入：只读固定文件名、不跟随符号链接、
+# 必须是网关账号拥有的普通文件、限制大小；包的真伪只取决于 ROOT/release.pub 的签名校验。
+SPOOL_REQUEST_MAX = 4096
+SPOOL_BUNDLE_MAX = 250 << 20
+SPOOL_SIGNATURE_MAX = 64 << 10
+
+
+def spool_dir():
+    return DATA / "upgrade"
+
+
+def account_uid():
+    return pwd.getpwnam(ACCOUNT).pw_uid
+
+
+def open_spool_file(path, limit):
+    """以只读方式打开网关账号放进申请目录的文件；符号链接、非普通文件、属主不对或过大都拒绝"""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path.name} is not a regular file")
+        if info.st_uid != account_uid():
+            raise ValueError(f"{path.name} is not owned by the gateway account")
+        if info.st_size > limit:
+            raise ValueError(f"{path.name} exceeds the permitted size")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def write_upgrade_status(**fields):
+    spool = spool_dir()
+    if spool.is_dir() and not spool.is_symlink():
+        # 0644：网关账号要读取它来显示结果
+        atomic_json(spool / "status.json", fields, mode=0o644)
+
+
+def apply_request():
+    request_file = spool_dir() / "request.json"
+    try:
+        with open_spool_file(request_file, SPOOL_REQUEST_MAX) as handle:
+            request = json.loads(handle.read(SPOOL_REQUEST_MAX + 1))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as err:
+        # 申请本身有问题：先删掉，避免 path 单元反复触发
+        with contextlib.suppress(OSError):
+            request_file.unlink()
+        write_upgrade_status(phase="failed", message=f"Invalid request: {err}", finished_at=int(time.time()))
+        raise ValueError(f"Invalid request: {err}") from err
+    # 先删申请再处理，处理中崩溃也不会重复执行
+    request_file.unlink(missing_ok=True)
+
+    kind = request.get("kind") if isinstance(request, dict) else None
+    status = {"kind": kind, "version": request.get("version") if isinstance(request, dict) else None,
+              "requested_by": str(request.get("requested_by", ""))[:64] if isinstance(request, dict) else "",
+              "started_at": int(time.time()), "previous": current_version()}
+    write_upgrade_status(phase="applying", **status)
+    try:
+        if kind == "upgrade":
+            apply_staged_upgrade()
+        elif kind == "rollback":
+            valid_version(status["version"])
+            with locked():
+                recover()
+                start_trial(status["version"])
+        else:
+            raise ValueError(f"Unknown request kind: {kind!r}")
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as err:
+        current = current_version()
+        write_upgrade_status(phase="failed", message=str(err), current=current,
+                             reverted=current is not None and current == status["previous"],
+                             finished_at=int(time.time()), **status)
+        raise
+    finally:
+        for name in ("release.tar.gz", "release.sig"):
+            with contextlib.suppress(OSError):
+                (spool_dir() / "incoming" / name).unlink()
+    write_upgrade_status(phase="succeeded", current=current_version(), finished_at=int(time.time()), **status)
+
+
+def apply_staged_upgrade():
+    incoming = spool_dir() / "incoming"
+    ROOT.mkdir(parents=True, exist_ok=True)
+    # 先复制到只有 root 能写的临时目录，之后校验和解压都只面对这份副本，网关账号换文件也无效
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".incoming-") as directory:
+        copies = []
+        for name, limit in (("release.tar.gz", SPOOL_BUNDLE_MAX), ("release.sig", SPOOL_SIGNATURE_MAX)):
+            target = Path(directory) / name
+            with open_spool_file(incoming / name, limit) as source:
+                copy_limited(source, target, limit)
+            copies.append(str(target))
+        with locked():
+            bootstrap_identity()
+            upgrade(*copies)
 
 
 def bootstrap_identity():
@@ -516,6 +622,7 @@ def main():
     restore_args = sub.add_parser("restore")
     restore_args.add_argument("archive")
     restore_args.add_argument("--confirm", required=True, action="store_true")
+    sub.add_parser("apply-request")
     sub.add_parser("recover").add_argument("--boot", action="store_true")
     sub.add_parser("diagnostics")
     sub.add_parser("heartbeat")
@@ -530,6 +637,8 @@ def main():
             heartbeat()
         elif args.action == "commission":
             commission(args.host, args.port)
+        elif args.action == "apply-request":
+            apply_request()
         elif args.action == "recover" and args.boot:
             recover(boot=True)
         else:

@@ -15,7 +15,7 @@ install -d -m 0755 /opt/maien-gateway
 install -d -m 0750 -o maien-gateway -g maien-gateway /etc/maien-gateway /etc/maien-gateway/rules /var/lib/maien-gateway
 install -d -m 0755 /usr/local/share/maien-gateway
 install -m 0755 "$src/gatewayctl.py" /usr/local/sbin/maien-gatewayctl
-install -m 0644 "$src/maien-gateway.service" "$src/maien-recover.service" "$src/maien-heartbeat.service" "$src/maien-heartbeat.timer" /etc/systemd/system/
+install -m 0644 "$src/maien-gateway.service" "$src/maien-recover.service" "$src/maien-heartbeat.service" "$src/maien-heartbeat.timer" "$src/maien-upgrade.path" "$src/maien-upgrade.service" /etc/systemd/system/
 install -m 0644 "$src/maien-gateway.nginx.conf" /usr/local/share/maien-gateway/
 # 信任根独立于网关配置及持久化数据，网关服务账号不能改写。
 if [[ -f /opt/maien-gateway/release.pub ]]; then
@@ -29,3 +29,4 @@ fi
 systemctl daemon-reload
 /usr/local/sbin/maien-gatewayctl upgrade "$1" "$2"
 systemctl enable maien-gateway.service
+systemctl enable --now maien-upgrade.path

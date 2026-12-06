@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for Web-submitted Maien Relay upgrade requests
+
+[Path]
+PathExists=/var/lib/maien-gateway/upgrade/request.json
+Unit=maien-upgrade.service
+
+[Install]
+WantedBy=multi-user.target
