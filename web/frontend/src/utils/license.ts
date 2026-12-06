@@ -64,7 +64,7 @@ export function normalizeLicenseResult(raw: unknown): LicenseResult {
   };
 }
 
-const FEATURE_NAMES: Record<string, string> = { video: '视频推流', dlt645: 'DL/T 645 电能表' };
+const FEATURE_NAMES: Record<string, string> = { video: '视频推流', dlt645: 'DL/T 645 电能表', s7: '西门子 S7' };
 
 /** 功能的显示名；不认识的功能（新版本签发的）显示原名 */
 export function featureLabel(feature: string): string {
