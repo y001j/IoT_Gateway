@@ -4,7 +4,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // Index 规则索引：根据数据点的 device_id / key / type 快速筛选候选规则。

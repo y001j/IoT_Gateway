@@ -22,11 +22,11 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/rs/zerolog"
-	"github.com/y001j/IoT_Gateway/internal/core"
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/pkg/model"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/core"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 var (

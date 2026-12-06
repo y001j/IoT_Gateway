@@ -2,9 +2,9 @@ package api
 
 import (
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/internal/web/middleware"
-	"github.com/y001j/IoT_Gateway/internal/web/services"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/middleware"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -245,15 +245,6 @@ func SetupRoutes(router *gin.Engine, svc *services.Services, natsConn *nats.Conn
 				writers := middleware.RequireRole("operator", southbound.ControlAccountRole)
 				control.POST("/write", writers, controlHandler.WritePoint)
 				control.GET("/records", writers, controlHandler.getControlRecords)
-			}
-
-			// 摄像头按需推流（需要 video.enabled）
-			videoHandler := NewVideoHandler(svc)
-			videoGroup := protected.Group("/video")
-			{
-				videoGroup.GET("/cameras", videoHandler.ListCameras)
-				videoGroup.POST("/cameras/:name/start", op, videoHandler.StartStream)
-				videoGroup.POST("/cameras/:name/stop", op, videoHandler.StopStream)
 			}
 
 			devices := protected.Group("/devices")

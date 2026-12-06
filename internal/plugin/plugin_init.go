@@ -6,7 +6,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 // initAdapters 初始化所有适配器

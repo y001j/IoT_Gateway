@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	_ "github.com/y001j/IoT_Gateway/internal/testutil/testadapter"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/testutil/testadapter"
 
-	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/northbound/console"
 )
 
 func freeTCPPort(t *testing.T) int {

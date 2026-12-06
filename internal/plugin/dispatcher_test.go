@@ -3,7 +3,7 @@ package plugin
 import (
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // BenchmarkCopyBatchForSink 管道为每个连接器复制一批数据点（100 个点、每点 3 个标签）的开销

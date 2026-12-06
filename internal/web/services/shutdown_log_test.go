@@ -10,10 +10,10 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/metrics"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 )
 
 // 退出时 WebService 先 Stop 再 Close（Close 内部再次 Stop），不能因此记告警或错误日志

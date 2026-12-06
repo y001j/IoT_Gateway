@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // 正常数据不带 quality（格式不变），异常数据带上

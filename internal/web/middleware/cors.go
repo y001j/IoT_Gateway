@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	gwutils "github.com/y001j/IoT_Gateway/internal/utils"
+	gwutils "github.com/y001j/IoT_Gateway/v3/internal/utils"
 )
 
 // GinCORS 基于白名单的 CORS 中间件。

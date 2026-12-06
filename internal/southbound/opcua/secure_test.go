@@ -18,7 +18,7 @@ import (
 
 	"github.com/gopcua/opcua/server"
 	"github.com/gopcua/opcua/ua"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 func writeCert(t *testing.T, dir, name string) (certFile, keyFile string, der []byte, key *rsa.PrivateKey) {

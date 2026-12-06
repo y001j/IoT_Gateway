@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/web/utils"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/utils"
 	"sync"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"

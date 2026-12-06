@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // AggregateHandler Aggregate动作处理器 - 使用增量统计优化

@@ -18,17 +18,16 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/internal/rules/actions"
-	"github.com/y001j/IoT_Gateway/internal/storage"
-	"github.com/y001j/IoT_Gateway/internal/video"
-	"github.com/y001j/IoT_Gateway/internal/web/api"
-	webmodels "github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/internal/web/services"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/metrics"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules/actions"
+	"github.com/y001j/IoT_Gateway/v3/internal/storage"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/api"
+	webmodels "github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 type Service interface {
@@ -186,11 +185,6 @@ func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error
 	storageCfg, err := storage.ConfigFromViper(v)
 	if err != nil {
 		return nil, fmt.Errorf("storage 配置错误: %w", err)
-	}
-
-	videoCfg, err := video.ConfigFromViper(v, services.DataDir())
-	if err != nil {
-		return nil, fmt.Errorf("video 配置错误: %w", err)
 	}
 
 	mqttCfg, err := mqttConfigFromViper(v)
@@ -431,18 +425,6 @@ func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error
 	rt.metrics = metrics.GetLightweightMetrics() // 使用全局单例
 	rt.metrics.SetVersion(BuildVersion)
 
-	// 摄像头按需推流（监管 MediaMTX 子进程，异常不影响数据采集）
-	var videoService *video.Service
-	if videoCfg.Enabled {
-		videoService, err = video.New(videoCfg)
-		if err != nil {
-			log.Error().Err(err).Msg("视频功能未启动")
-			videoService = nil
-		} else {
-			rt.RegisterService(videoService)
-		}
-	}
-
 	// 安装统计（强制上报，不能关闭，见 docs/telemetry.md）
 	if opts.telemetryAllowed(v) {
 		rt.registerTelemetry(v)
@@ -463,9 +445,6 @@ func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error
 			webService.SetOpsHandler(rt.GatewayHTTPHandler(v.GetString("web_ui.port")))
 			webService.SetExtraRoutes(opts.ExtraRoutes)
 			webService.SetHealthProvider(rt.healthChecks)
-			if videoService != nil {
-				webService.SetVideoController(videoService)
-			}
 			webOps = webService.config.Enabled
 			rt.RegisterService(webService)
 		}

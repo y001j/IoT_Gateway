@@ -10,8 +10,8 @@ import (
 
 	"github.com/go-redis/redis/v8"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/pkg/model"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
 )
 
 func init() {

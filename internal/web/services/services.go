@@ -5,12 +5,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/metrics"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
 )
 
 // Services 服务容器
@@ -28,7 +27,6 @@ type Services struct {
 	store             models.UserStore
 	PluginManager     plugin.PluginManager
 	RuleManager       rules.RuleManager
-	Video             video.Controller // 未启用视频功能时为 nil
 }
 
 // ServiceConfig 服务配置

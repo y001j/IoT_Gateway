@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 )
 
 // 插件页面按实例列出，列表中的名称可以直接用于启停（以前列出的是插件类型，启停全部失败）

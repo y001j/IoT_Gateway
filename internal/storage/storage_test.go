@@ -11,9 +11,9 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/pkg/model"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
 )
 
 // flakySink 可控制失败的 BatchWriter

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 func aggExec(t *testing.T, h *AggregateHandler, ruleID string, v float64, cfg map[string]interface{}) map[string]interface{} {

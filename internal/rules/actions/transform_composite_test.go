@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 func tryTransform(t *testing.T, p model.Point, cfg map[string]interface{}) (model.Point, bool, string) {

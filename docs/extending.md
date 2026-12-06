@@ -2,6 +2,14 @@
 
 外部模块（例如商业版）可以在开源核心之上构建自己的可执行文件，只依赖 `pkg/` 下的公开包。`internal/` 下的包不能被其他模块导入。
 
+## 从 v2 升级到 v3（模块路径变更）
+
+Go 要求主版本 ≥ 2 的模块路径带版本后缀，所以 v3.0 起模块路径是 `github.com/y001j/IoT_Gateway/v3`，导入写 `github.com/y001j/IoT_Gateway/v3/pkg/gateway`。v2.x 的路径（无后缀）和已发布的版本不变。
+
+- 依赖本模块的外部代码：把导入路径全部加上 `/v3`，`go get github.com/y001j/IoT_Gateway/v3@v3.0.0`。
+- 用 `-ldflags -X` 注入版本、安装统计地址的构建脚本：变量路径同样改为 `github.com/y001j/IoT_Gateway/v3/internal/...`（路径写错时 `-X` 不报错，只是不生效）。
+- v3.0 起摄像头按需推流不再包含在开源版中，见 [video.md](video.md)。
+
 ## 公开的包
 
 | 包 | 用途 |
@@ -19,7 +27,7 @@ package main
 import (
 	"github.com/gin-gonic/gin"
 
-	"github.com/y001j/IoT_Gateway/pkg/gateway"
+	"github.com/y001j/IoT_Gateway/v3/pkg/gateway"
 	_ "example.com/pro/adapters" // 在自己的 init 里调用 southbound.Register
 )
 
@@ -44,7 +52,7 @@ func main() {
 - `rt.RegisterHealthCheck(name, fn)`：给 `/health` 增加附加组件，异常只让整体降级（degraded）。
 - 断网续传、规则引擎等行为由开源核心提供。
 - **安装统计**：开源版（`cmd/gateway`）没有关闭它的配置项。外部发行版（例如商业版）可以设置 `Options.TelemetryEnabled` 来决定是否启用；它是 Go 层面的选项，不在配置文件里，所以官方开源构建的使用者无法关闭。该选项只应由获得商业授权的发行版使用。
-- 版本号也可以在构建时用 `-ldflags "-X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=…"` 注入。
+- 版本号也可以在构建时用 `-ldflags "-X github.com/y001j/IoT_Gateway/v3/internal/core.BuildVersion=…"` 注入。
 
 ## 目前不能扩展的部分
 

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/internal/rules/actions"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules/actions"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
 )
 
 // rule_engine.aggregate_state.persist（默认开启）时为聚合状态创建 JetStream KV 存储桶，关闭时不创建

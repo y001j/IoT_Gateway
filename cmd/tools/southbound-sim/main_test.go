@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/simulator"
-	_ "github.com/y001j/IoT_Gateway/internal/southbound/http"
-	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
-	_ "github.com/y001j/IoT_Gateway/internal/southbound/mqtt_sub"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/pkg/model"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/simulator"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/southbound/http"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/southbound/modbus"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/southbound/mqtt_sub"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 func TestSimulatorWithSouthboundAdapters(t *testing.T) {

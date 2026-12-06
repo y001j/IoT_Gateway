@@ -78,7 +78,6 @@ func DeploymentFromConfig(v *viper.Viper) Deployment {
 		{"mqtt_broker", "gateway.mqtt.enabled"},
 		{"rule_engine", "rule_engine.enabled"},
 		{"storage", "storage.enabled"},
-		{"video", "video.enabled"},
 		{"web_ui", "web_ui.enabled"},
 	} {
 		if v.GetBool(f.key) {

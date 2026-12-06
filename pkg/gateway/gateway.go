@@ -27,9 +27,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
 
-	"github.com/y001j/IoT_Gateway/internal/core"
-	"github.com/y001j/IoT_Gateway/internal/simulator"
-	"github.com/y001j/IoT_Gateway/internal/web/api"
+	"github.com/y001j/IoT_Gateway/v3/internal/core"
+	"github.com/y001j/IoT_Gateway/v3/internal/simulator"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/api"
 )
 
 type (

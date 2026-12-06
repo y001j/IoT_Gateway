@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // DataTypeDefinition 数据类型定义

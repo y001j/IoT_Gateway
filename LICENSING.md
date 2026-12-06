@@ -26,7 +26,7 @@ Copyright (c) 2025-2026 Maien IoT Gateway Project
 
 ## 第三方组件
 
-依赖库按各自的许可证授权。`github.com/eclipse/paho.mqtt.golang` 为双协议，本项目按 Eclipse Distribution License 1.0 使用。视频功能调用的 MediaMTX（MIT）是单独下载和运行的程序，不包含在本项目中。
+依赖库按各自的许可证授权。`github.com/eclipse/paho.mqtt.golang` 为双协议，本项目按 Eclipse Distribution License 1.0 使用。
 
 ---
 

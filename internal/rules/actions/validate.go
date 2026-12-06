@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
 )
 
 // 动作配置校验：规则加载和 Web 规则接口（rules.ValidateRule）都会调用，配置错误在保存时就报出来，
