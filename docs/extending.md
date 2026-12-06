@@ -41,7 +41,9 @@ func main() {
 ```
 
 - 命令行参数、配置文件和运行方式与开源版一致（`-config`、`-version`、`-telemetry-show`）。
-- 安装统计、断网续传、规则引擎等行为由开源核心提供，外部模块不能关闭安装统计。
+- `rt.RegisterHealthCheck(name, fn)`：给 `/health` 增加附加组件，异常只让整体降级（degraded）。
+- 断网续传、规则引擎等行为由开源核心提供。
+- **安装统计**：开源版（`cmd/gateway`）没有关闭它的配置项。外部发行版（例如商业版）可以设置 `Options.TelemetryEnabled` 来决定是否启用；它是 Go 层面的选项，不在配置文件里，所以官方开源构建的使用者无法关闭。该选项只应由获得商业授权的发行版使用。
 - 版本号也可以在构建时用 `-ldflags "-X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=…"` 注入。
 
 ## 目前不能扩展的部分
