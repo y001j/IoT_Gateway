@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/y001j/iot-gateway/internal/southbound"
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/utils"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/utils"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"

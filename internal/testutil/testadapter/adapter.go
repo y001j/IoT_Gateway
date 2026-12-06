@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
 )
 
 const kind = "test_source"

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/y001j/iot-gateway/internal/web/utils"
+	"github.com/y001j/IoT_Gateway/internal/web/utils"
 )
 
 const secret = "middleware-test-secret-123456"

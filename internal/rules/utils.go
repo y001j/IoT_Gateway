@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/internal/utils"
 )
 
 // SafeValueForJSON 安全地转换值用于JSON序列化，防止并发访问问题

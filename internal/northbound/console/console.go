@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/northbound"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/northbound"
 )
 
 func init() {

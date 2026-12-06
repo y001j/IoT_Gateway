@@ -14,7 +14,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 func TestMQTTConfigFromViper(t *testing.T) {

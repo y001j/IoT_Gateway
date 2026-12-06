@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 )
 
 type stubConfigService struct {

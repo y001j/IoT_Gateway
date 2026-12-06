@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 // repoRulePoints 为规则示例提供确定性的标量和复合值，覆盖实际发布到 NATS 的数据结构。

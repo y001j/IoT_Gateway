@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 	"gopkg.in/yaml.v2"
 )
 

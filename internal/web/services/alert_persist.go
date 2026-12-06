@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 )
 
 // 告警服务持久化的记录类型

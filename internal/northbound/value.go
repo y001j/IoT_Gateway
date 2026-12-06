@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/model"
 )
 
 // ToInt64 将常见数值类型转换为 int64。

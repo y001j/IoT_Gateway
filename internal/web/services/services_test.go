@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 )
 
 // ---------- 登录失败锁定 ----------

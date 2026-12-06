@@ -12,8 +12,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
 )
 
 // DefaultCommandSubject NATS 写入命令的主题前缀：<前缀>.<设备>.<键>（设备和键用 model.EncodeSubjectToken 转义）

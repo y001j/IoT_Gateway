@@ -10,22 +10,22 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/y001j/iot-gateway/internal/core"
-	"github.com/y001j/iot-gateway/internal/simulator"
+	"github.com/y001j/IoT_Gateway/internal/core"
+	"github.com/y001j/IoT_Gateway/internal/simulator"
 
 	// 导入所有内置连接器以触发注册
-	_ "github.com/y001j/iot-gateway/internal/northbound/console"
-	_ "github.com/y001j/iot-gateway/internal/northbound/influxdb"
-	_ "github.com/y001j/iot-gateway/internal/northbound/jetstream"
-	_ "github.com/y001j/iot-gateway/internal/northbound/mqtt"
-	_ "github.com/y001j/iot-gateway/internal/northbound/redis"
-	_ "github.com/y001j/iot-gateway/internal/northbound/websocket"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/influxdb"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/jetstream"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/mqtt"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/redis"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/websocket"
 
 	// 导入所有内置适配器以触发注册
-	_ "github.com/y001j/iot-gateway/internal/southbound/http"
-	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mqtt_sub"
-	_ "github.com/y001j/iot-gateway/internal/southbound/opcua"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/http"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/mqtt_sub"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/opcua"
 )
 
 func main() {

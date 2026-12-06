@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/model"
 )
 
 // fakeRedis 最小的 RESP2 服务器：记录收到的命令，对 SET/PING 回复 OK/PONG，其他回复 :1

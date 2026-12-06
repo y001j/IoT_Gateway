@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
 )
 
 var _ southbound.Writer = (*ModbusAdapter)(nil)

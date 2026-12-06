@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/plugin"
-	"github.com/y001j/iot-gateway/internal/rules"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	"github.com/y001j/iot-gateway/internal/utils"
-	"github.com/y001j/iot-gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/internal/video"
 )
 
 // ComponentHealth 单个组件的健康状态

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	_ "github.com/y001j/iot-gateway/internal/southbound/http"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/http"
 )
 
 func TestBaseAdapter(t *testing.T) {

@@ -12,16 +12,16 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/northbound"
-	"github.com/y001j/iot-gateway/internal/southbound"
-	"github.com/y001j/iot-gateway/internal/testutil"
-	_ "github.com/y001j/iot-gateway/internal/testutil/testadapter"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/northbound"
+	"github.com/y001j/IoT_Gateway/internal/southbound"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	_ "github.com/y001j/IoT_Gateway/internal/testutil/testadapter"
 
 	// 注册内置适配器，用于校验仓库中的真实配置文件
-	_ "github.com/y001j/iot-gateway/internal/southbound/http"
-	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
-	_ "github.com/y001j/iot-gateway/internal/southbound/mqtt_sub"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/http"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/mqtt_sub"
 )
 
 // fakeSink 记录收到的批次；可选地阻塞、返回错误或修改数据点

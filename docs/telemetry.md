@@ -71,7 +71,7 @@
 接收地址可以在构建时替换：
 
 ```bash
-go build -ldflags "-X github.com/y001j/iot-gateway/internal/telemetry.DefaultEndpoint=https://example.com/api/telemetry/report" ./cmd/gateway
+go build -ldflags "-X github.com/y001j/IoT_Gateway/internal/telemetry.DefaultEndpoint=https://example.com/api/telemetry/report" ./cmd/gateway
 ```
 
 自建接收端使用 IoT_Cloud（`TELEMETRY_COLLECT=true`）。

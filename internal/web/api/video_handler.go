@@ -9,8 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/iot-gateway/internal/video"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 )
 
 // VideoHandler 摄像头按需推流接口

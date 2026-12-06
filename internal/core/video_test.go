@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/video"
+	"github.com/y001j/IoT_Gateway/internal/video"
 )
 
 // MediaMTX 缺失只让 video 组件降级，不影响网关其他部分

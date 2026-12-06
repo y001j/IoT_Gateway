@@ -293,7 +293,7 @@ jobs:
         CGO_ENABLED: '0'
       run: |
         # 版本号取自 tag（v2.0.0 -> 2.0.0），写入二进制
-        LDFLAGS="-s -w -X github.com/y001j/iot-gateway/internal/core.BuildVersion=${GITHUB_REF_NAME#v}"
+        LDFLAGS="-s -w -X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=${GITHUB_REF_NAME#v}"
         for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
           os=${target%/*}; arch=${target#*/}; ext=""
           if [ "$os" = windows ]; then ext=.exe; fi

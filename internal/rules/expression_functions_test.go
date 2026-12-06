@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/model"
 )
 
 func evalExpr(t *testing.T, expr string, p model.Point) interface{} {

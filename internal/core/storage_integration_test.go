@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/y001j/iot-gateway/internal/storage"
+	"github.com/y001j/IoT_Gateway/internal/storage"
 	"io"
 	"net/http"
 	"os"
@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/iot-gateway/internal/model"
-	"github.com/y001j/iot-gateway/internal/northbound"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/model"
+	"github.com/y001j/IoT_Gateway/internal/northbound"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 // outageSink 模拟可能断线的云端目标

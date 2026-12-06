@@ -14,12 +14,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
-	_ "github.com/y001j/iot-gateway/internal/northbound/console"
-	"github.com/y001j/iot-gateway/internal/plugin"
-	_ "github.com/y001j/iot-gateway/internal/southbound/modbus"
-	"github.com/y001j/iot-gateway/internal/web/models"
-	"github.com/y001j/iot-gateway/internal/web/services"
-	"github.com/y001j/iot-gateway/internal/web/utils"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
+	"github.com/y001j/IoT_Gateway/internal/plugin"
+	_ "github.com/y001j/IoT_Gateway/internal/southbound/modbus"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/web/utils"
 )
 
 func newTestRouter(t *testing.T, origins []string) (*gin.Engine, *services.Services) {

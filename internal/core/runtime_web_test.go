@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/iot-gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
 )
 
 // TestRuntimeWithWebUI 开启 Web 界面和规则引擎启动整个网关：Web 服务使用规则引擎的规则管理器，

@@ -1,4 +1,4 @@
-module github.com/y001j/iot-gateway/plugins/modbus-sidecar
+module github.com/y001j/IoT_Gateway/plugins/modbus-sidecar
 
 go 1.24.3
 
@@ -7,7 +7,7 @@ toolchain go1.24.5
 require (
 	github.com/goburrow/modbus v0.1.0
 	github.com/rs/zerolog v1.32.0
-	github.com/y001j/iot-gateway v0.0.0
+	github.com/y001j/IoT_Gateway v0.0.0
 )
 
 require (
@@ -69,6 +69,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/y001j/iot-gateway => ../../
+replace github.com/y001j/IoT_Gateway => ../../
 
-replace github.com/y001j/iot-gateway/internal/plugin/proto => ../../internal/plugin/proto
+replace github.com/y001j/IoT_Gateway/internal/plugin/proto => ../../internal/plugin/proto

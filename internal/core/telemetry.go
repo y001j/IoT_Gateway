@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/y001j/iot-gateway/internal/telemetry"
-	"github.com/y001j/iot-gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/internal/telemetry"
+	"github.com/y001j/IoT_Gateway/internal/web/services"
 )
 
 // registerTelemetry 注册安装统计。v 只用于得出部署概况，不能关闭或改变上报

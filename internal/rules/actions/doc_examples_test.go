@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/y001j/iot-gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/internal/rules"
 )
 
 // 文档中的规则和动作示例必须能通过规则引擎的校验（与加载规则时相同），防止文档里的示例过时。

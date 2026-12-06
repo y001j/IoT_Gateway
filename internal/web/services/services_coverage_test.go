@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	_ "github.com/y001j/iot-gateway/internal/northbound/console" // 注册 console 连接器
-	"github.com/y001j/iot-gateway/internal/plugin"
+	_ "github.com/y001j/IoT_Gateway/internal/northbound/console" // 注册 console 连接器
+	"github.com/y001j/IoT_Gateway/internal/plugin"
 
-	"github.com/y001j/iot-gateway/internal/testutil"
-	"github.com/y001j/iot-gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/internal/web/models"
 )
 
 // 适配器监控按运行中的实例统计（以前按插件类型统计，实例名与类型不同时拿不到详细指标）
