@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
 
-	_ "github.com/y001j/IoT_Gateway/internal/northbound/console"
+	_ "github.com/y001j/IoT_Gateway/v3/internal/northbound/console"
 )
 
 func lifecycleViper() *viper.Viper {

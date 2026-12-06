@@ -11,8 +11,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // dataFlowTracker 统计每个序列（iot.data.<device>.<key>）的数据流量。

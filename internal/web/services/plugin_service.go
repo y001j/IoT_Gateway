@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 // PluginService 插件服务接口

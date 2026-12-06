@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 // noDataThreshold 运行中的适配器超过这么久没有数据时，诊断给出警告

@@ -7,7 +7,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
 )
 
 // RegisterBuiltinHandlers 把 actions 包中的完整动作处理器注册到规则引擎。

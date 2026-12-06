@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/simulator"
+	"github.com/y001j/IoT_Gateway/v3/internal/simulator"
 )
 
 var ErrSimulatorConflict = errors.New("模拟器或采集实例无法启动")

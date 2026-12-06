@@ -7,9 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
 )
 
 // 外部模块通过 ExtraRoutes 追加的接口：挂在 /api/v1/ext 下，必须登录，可以按角色限制

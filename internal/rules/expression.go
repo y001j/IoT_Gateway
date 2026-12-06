@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/rules/geo"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules/geo"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // ExpressionEngine 增强的表达式引擎

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // BenchmarkDrainBacklog 测量积压数据的补发速度（目标恢复后的追赶能力）

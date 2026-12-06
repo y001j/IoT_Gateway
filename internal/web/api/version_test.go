@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
 )
 
 // 系统状态和健康检查报告构建版本，以前固定为 1.0.0

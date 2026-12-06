@@ -29,7 +29,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/y001j/IoT_Gateway/internal/simulator"
+	"github.com/y001j/IoT_Gateway/v3/internal/simulator"
 )
 
 func main() {

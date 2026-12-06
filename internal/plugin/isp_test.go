@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
 )
 
 func TestISPMessageRoundTrip(t *testing.T) {

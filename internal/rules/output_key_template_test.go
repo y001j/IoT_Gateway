@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/testutil"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/internal/testutil"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // output_key 中的模板会被替换（以前只有 output.key_template 支持，"{{.Key}}_stats" 被原样当作键名）

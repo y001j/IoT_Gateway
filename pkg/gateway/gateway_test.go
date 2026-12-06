@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/internal/core"
+	"github.com/y001j/IoT_Gateway/v3/internal/core"
 )
 
 func TestVersionFlagUsesOptionsVersion(t *testing.T) {

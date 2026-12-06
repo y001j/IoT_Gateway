@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
 )
 
 type writeLog struct {

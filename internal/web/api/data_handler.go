@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
-	"github.com/y001j/IoT_Gateway/internal/storage"
-	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/storage"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
 )
 
 // StorageProvider 提供本地暂存服务和缓冲连接器运维能力（由 plugin.Manager 实现）

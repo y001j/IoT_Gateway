@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 func approx(a, b float64) bool { return math.Abs(a-b) < 1e-6 }

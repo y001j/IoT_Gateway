@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/y001j/IoT_Gateway/internal/web/models"
-	"github.com/y001j/IoT_Gateway/internal/web/utils"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/utils"
 
 	"github.com/gin-gonic/gin"
 )

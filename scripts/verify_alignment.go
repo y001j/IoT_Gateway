@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/y001j/IoT_Gateway/internal/metrics"
-	"github.com/y001j/IoT_Gateway/internal/rules"
-	"github.com/y001j/IoT_Gateway/internal/rules/actions"
-	"github.com/y001j/IoT_Gateway/internal/web/api"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/metrics"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules"
+	"github.com/y001j/IoT_Gateway/v3/internal/rules/actions"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/api"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 func main() {

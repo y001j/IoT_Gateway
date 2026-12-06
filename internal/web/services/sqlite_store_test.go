@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 )
 
 func TestSQLiteStoreAuthFlow(t *testing.T) {

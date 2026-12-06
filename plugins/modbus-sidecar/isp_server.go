@@ -11,7 +11,7 @@ import (
 
 	"github.com/goburrow/modbus"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/plugin"
+	"github.com/y001j/IoT_Gateway/v3/internal/plugin"
 )
 
 // ModbusLongConnection 表示一个长连接（单连接多设备）

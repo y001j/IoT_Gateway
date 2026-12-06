@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // startTCPSlaves 启动一个模拟的 Modbus TCP 网关：按 Unit ID 区分从站，读保持/输入寄存器时

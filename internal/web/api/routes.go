@@ -2,9 +2,9 @@ package api
 
 import (
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/internal/web/middleware"
-	"github.com/y001j/IoT_Gateway/internal/web/services"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/middleware"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 	"net/http"
 
 	"github.com/gin-gonic/gin"

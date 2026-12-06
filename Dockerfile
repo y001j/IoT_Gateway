@@ -42,7 +42,7 @@ COPY --from=frontend-builder /app/frontend/dist ./web/frontend/dist
 ARG TARGETARCH
 ARG VERSION=development
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build \
-    -ldflags "-X github.com/y001j/IoT_Gateway/internal/core.BuildVersion=$VERSION" \
+    -ldflags "-X github.com/y001j/IoT_Gateway/v3/internal/core.BuildVersion=$VERSION" \
     -o gateway ./cmd/gateway
 
 # 阶段3: 运行环境

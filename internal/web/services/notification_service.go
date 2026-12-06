@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/notify"
-	"github.com/y001j/IoT_Gateway/internal/web/models"
+	"github.com/y001j/IoT_Gateway/v3/internal/notify"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/models"
 )
 
 // notificationService 通知服务实现

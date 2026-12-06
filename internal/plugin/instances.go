@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 // InstanceStatus 描述一个适配器/连接器实例的状态

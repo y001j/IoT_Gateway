@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/y001j/IoT_Gateway/internal/web/services"
+	"github.com/y001j/IoT_Gateway/v3/internal/web/services"
 
 	"github.com/gin-gonic/gin"
 )

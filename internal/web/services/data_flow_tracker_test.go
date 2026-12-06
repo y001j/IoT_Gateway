@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // 延迟反映最近的数据（以前是从开始统计起的累计平均），适配器名取数据点的 source 标签（以前误填设备 ID）

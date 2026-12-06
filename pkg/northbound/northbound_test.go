@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"fmt"
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 func TestToInt64(t *testing.T) {

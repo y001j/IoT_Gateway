@@ -3,7 +3,7 @@ package rules
 import (
 	"testing"
 
-	"github.com/y001j/IoT_Gateway/pkg/model"
+	"github.com/y001j/IoT_Gateway/v3/pkg/model"
 )
 
 // round(x[, n]) 与 value.xxx 字段访问（复合值可能是 map 或结构体）

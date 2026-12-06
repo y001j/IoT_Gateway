@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/y001j/IoT_Gateway/internal/utils"
+	"github.com/y001j/IoT_Gateway/v3/internal/utils"
 	"net/http"
 	"runtime"
 	"sync"
@@ -12,9 +12,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
-	"github.com/y001j/IoT_Gateway/internal/monitoring"
-	"github.com/y001j/IoT_Gateway/pkg/northbound"
-	"github.com/y001j/IoT_Gateway/pkg/southbound"
+	"github.com/y001j/IoT_Gateway/v3/internal/monitoring"
+	"github.com/y001j/IoT_Gateway/v3/pkg/northbound"
+	"github.com/y001j/IoT_Gateway/v3/pkg/southbound"
 )
 
 // MetricsProvider 定义了metrics提供者接口
