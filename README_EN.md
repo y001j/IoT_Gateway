@@ -290,7 +290,7 @@ go test -race ./...                # all unit tests (no external services needed
 cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 ```
 
-- **New southbound adapter**: implement `southbound.Adapter` (`Init(json.RawMessage)`, `Start(ctx, chan<- model.Point)`, `Stop()`) in `internal/southbound/<name>`, call `southbound.Register("<type>", factory)` in `init()`, and add a blank import in `cmd/gateway/main.go`. Implement `southbound.Writer` to support writes.
+- **New southbound adapter**: implement `southbound.Adapter` (`Init(json.RawMessage)`, `Start(ctx, chan<- model.Point)`, `Stop()`) in `internal/southbound/<name>`, call `southbound.Register("<type>", factory)` in `init()`, and add a blank import in `pkg/gateway/builtin.go`. Implement `southbound.Writer` to support writes.
 - **New northbound sink**: implement `northbound.Sink` in `internal/northbound/<name>` and register it the same way; implement `northbound.BatchWriter` to support store and forward.
 - **New rule action**: implement `rules.ActionHandler` and call `svc.RegisterActionHandler("<type>", handler)` before the rule engine starts; optionally register a config validator with `rules.RegisterActionValidator`.
 - Benchmark: `go run ./cmd/tools/benchmark -duration 20s -rules 10`; multi-protocol southbound simulator: `go run ./cmd/tools/southbound-sim` using the [example adapter configuration](configs/examples/southbound-sim.yaml).

@@ -1,6 +1,6 @@
 # 核心运行时
 
-`internal/core` 负责网关进程的启动和生命周期：读取配置、启动或连接 NATS、创建插件管理器、规则引擎、Web 服务、本地暂存，并提供 8080 端口的运维接口。入口是 `cmd/gateway/main.go`：
+`internal/core` 负责网关进程的启动和生命周期：读取配置、启动或连接 NATS、创建插件管理器、规则引擎、Web 服务、本地暂存，并提供 8080 端口的运维接口。入口是 `cmd/gateway/main.go`（调用 `pkg/gateway` 的 `Main`，内置适配器和连接器在 `pkg/gateway/builtin.go` 中导入）：
 
 ```bash
 gateway -config config.yaml      # 唯一的命令行参数，默认 config.yaml

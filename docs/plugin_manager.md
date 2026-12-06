@@ -35,7 +35,7 @@ southbound:
 | `console` | 打印到日志 |
 | `nats_subscriber` | 兼容已有配置。新增实例直接在目标连接器配置 `subscriptions` |
 
-新增内置插件时，在 `internal/southbound/<名称>` 或 `internal/northbound/<名称>` 中实现接口并调用 `southbound.Register` / `northbound.Register`，**还必须在 `cmd/gateway/main.go` 中添加空白导入**，否则不会被注册。
+新增内置插件时，在 `internal/southbound/<名称>` 或 `internal/northbound/<名称>` 中实现接口并调用 `southbound.Register` / `northbound.Register`，**还必须在 `pkg/gateway/builtin.go` 中添加空白导入**，否则不会被注册。
 
 **外部插件**：网关启动时扫描 `gateway.plugins_dir`（默认 `./plugins`）下的插件描述文件，以 sidecar 进程方式运行，通过 ISP 协议通信，见 [ISP 协议](isp_architecture.md)：
 

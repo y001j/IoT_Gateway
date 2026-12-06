@@ -25,6 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/viper"
 
 	"github.com/y001j/IoT_Gateway/internal/core"
 	"github.com/y001j/IoT_Gateway/internal/simulator"
@@ -48,6 +49,9 @@ type Options struct {
 	OnRuntime func(rt *Runtime) error
 	// ExtraRoutes 追加 Web 接口，挂在 /api/v1/ext 下，已要求登录；web_ui 未启用时不生效
 	ExtraRoutes func(router gin.IRouter, deps RouteDeps)
+	// TelemetryEnabled 由外部发行版决定是否启用安装统计，参数是已读取的配置。
+	// 为 nil 时始终启用。开源版（cmd/gateway）不设置它，安装统计无法关闭
+	TelemetryEnabled func(v *viper.Viper) bool
 	// Args 命令行参数（不含程序名），默认 os.Args[1:]
 	Args []string
 	// Stdout 默认 os.Stdout
@@ -96,7 +100,7 @@ func run(args []string, opts Options) error {
 		return err
 	}
 
-	rt, err := core.NewRuntimeWithOptions(*cfgFile, core.RuntimeOptions{ExtraRoutes: opts.ExtraRoutes})
+	rt, err := core.NewRuntimeWithOptions(*cfgFile, core.RuntimeOptions{ExtraRoutes: opts.ExtraRoutes, TelemetryEnabled: opts.TelemetryEnabled})
 	if err != nil {
 		return fmt.Errorf("init runtime: %w", err)
 	}

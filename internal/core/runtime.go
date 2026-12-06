@@ -65,6 +65,15 @@ type Runtime struct {
 	mqttEnabled bool
 	mqttAddr    string
 	mqttProblem string
+
+	// 外部模块注册的附加健康检查（RegisterHealthCheck）
+	healthMu     sync.Mutex
+	extraHealthy []extraHealth
+}
+
+type extraHealth struct {
+	name  string
+	check func() (healthy bool, message string)
 }
 
 // 内嵌 NATS 的端口：先尝试 embeddedNATSPort（该端口上已有 NATS 时直接连接它），
@@ -119,6 +128,14 @@ func (rt *Runtime) handleNATSAsyncError(_ *nats.Conn, sub *nats.Subscription, er
 type RuntimeOptions struct {
 	// ExtraRoutes 追加 Web 接口，挂在 /api/v1/ext 下，需要登录；web_ui 未启用时不生效
 	ExtraRoutes func(router gin.IRouter, deps api.RouteDeps)
+	// TelemetryEnabled 由外部发行版决定是否启用安装统计（见 docs/extending.md）。
+	// 为 nil 时始终启用；开源版的 cmd/gateway 不设置它，安装统计无法关闭
+	TelemetryEnabled func(v *viper.Viper) bool
+}
+
+// telemetryAllowed 是否注册安装统计
+func (o RuntimeOptions) telemetryAllowed(v *viper.Viper) bool {
+	return o.TelemetryEnabled == nil || o.TelemetryEnabled(v)
 }
 
 // NewRuntime 读取配置并创建运行时
@@ -427,7 +444,9 @@ func NewRuntimeWithOptions(cfgPath string, opts RuntimeOptions) (*Runtime, error
 	}
 
 	// 安装统计（强制上报，不能关闭，见 docs/telemetry.md）
-	rt.registerTelemetry(v)
+	if opts.telemetryAllowed(v) {
+		rt.registerTelemetry(v)
+	}
 
 	// 注册Web服务（稍后在Start阶段获取规则管理器）
 	webOps := false // Web 端口是否提供运维接口
@@ -508,6 +527,14 @@ func (r *Runtime) RegisterService(svc Service) {
 }
 
 func (r *Runtime) GetBus() *nats.Conn { return r.Bus }
+
+// RegisterHealthCheck 注册附加的健康检查，结果出现在 /health 的 components 中。
+// 功能异常只会让整体降级（degraded），不会使网关变为 unhealthy，与可选功能的语义一致
+func (r *Runtime) RegisterHealthCheck(name string, check func() (healthy bool, message string)) {
+	r.healthMu.Lock()
+	defer r.healthMu.Unlock()
+	r.extraHealthy = append(r.extraHealthy, extraHealth{name: name, check: check})
+}
 
 func (r *Runtime) Start(ctx context.Context) error {
 	if r.V != nil && r.V.GetBool("storage.required") && r.Store == nil {

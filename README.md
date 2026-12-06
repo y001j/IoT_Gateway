@@ -304,7 +304,7 @@ go test -race ./...                # 全部单元测试（不依赖外部服务�
 cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 ```
 
-- **新增南向适配器**：在 `internal/southbound/<名称>` 中实现 `southbound.Adapter`（`Init(json.RawMessage)`、`Start(ctx, chan<- model.Point)`、`Stop()`），在 `init()` 中调用 `southbound.Register("<类型>", 工厂函数)`，并在 `cmd/gateway/main.go` 中添加空白导入。需要支持写入时再实现 `southbound.Writer`。
+- **新增南向适配器**：在 `internal/southbound/<名称>` 中实现 `southbound.Adapter`（`Init(json.RawMessage)`、`Start(ctx, chan<- model.Point)`、`Stop()`），在 `init()` 中调用 `southbound.Register("<类型>", 工厂函数)`，并在 `pkg/gateway/builtin.go` 中添加空白导入。需要支持写入时再实现 `southbound.Writer`。
 - **新增北向连接器**：同样在 `internal/northbound/<名称>` 中实现 `northbound.Sink` 并注册；支持断网续传时实现 `northbound.BatchWriter`。
 - **新增规则动作**：实现 `rules.ActionHandler`，在规则引擎启动前调用 `svc.RegisterActionHandler("<类型>", handler)`，可选用 `rules.RegisterActionValidator` 注册配置校验。
 - 压测：`go run ./cmd/tools/benchmark -duration 20s -rules 10`；[多协议南向模拟器](docs/quick_start.md#用多协议模拟器接入南向数据)：`go run ./cmd/tools/southbound-sim`。
@@ -313,7 +313,7 @@ cd web/frontend && npm test && npm run lint && npx tsc --noEmit --skipLibCheck
 
 ## 许可证
 
-本项目采用双重授权：[AGPL-3.0](LICENSE)，或另行取得商业授权。说明见 [LICENSING.md](LICENSING.md)。改用 AGPL-3.0 之前发布的版本仍按 MIT 授权。
+本项目采用双重授权：[AGPL-3.0](LICENSE)，或另行取得商业授权。说明见 [LICENSING.md](LICENSING.md)。“麦恩”“麦恩数驿”“Maien”等名称和标志不在授权范围内，见 [TRADEMARKS.md](TRADEMARKS.md)。改用 AGPL-3.0 之前发布的版本仍按 MIT 授权。
 
 ## 致谢
 

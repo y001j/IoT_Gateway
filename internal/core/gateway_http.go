@@ -160,6 +160,17 @@ func (rt *Runtime) HealthStatus() HealthReport {
 		}
 	}
 
+	rt.healthMu.Lock()
+	extra := slices.Clone(rt.extraHealthy)
+	rt.healthMu.Unlock()
+	for _, e := range extra {
+		if healthy, msg := e.check(); healthy {
+			set(e.name, 0, msg)
+		} else {
+			set(e.name, 1, msg)
+		}
+	}
+
 	report.Status = []string{"healthy", "degraded", "unhealthy"}[worst]
 	return report
 }
