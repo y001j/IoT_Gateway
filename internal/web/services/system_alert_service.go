@@ -89,13 +89,13 @@ func (s *SystemAlertService) Start() error {
 	return nil
 }
 
-// Stop 停止系统告警服务
+// Stop 停止系统告警服务，可重复调用
 func (s *SystemAlertService) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if !s.running {
-		return fmt.Errorf("系统告警服务未运行")
+		return nil
 	}
 
 	s.cancel()
