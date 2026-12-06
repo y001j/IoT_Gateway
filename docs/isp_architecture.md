@@ -8,6 +8,7 @@ ISP (IoT Sidecar Protocol) 协议采用客户端-服务器架构，Gateway作为
 
 - 网关启动时扫描 `gateway.plugins_dir`（默认 `./plugins`）下的插件描述文件（JSON），`mode: "isp-sidecar"` 的插件以子进程方式启动 `entry` 指定的可执行文件。
 - Sidecar 监听的端口由描述文件的 `isp_port` 指定（通过环境变量 `ISP_PORT` 传给子进程），默认 50052；网关作为客户端连接该端口。
+- 子进程继承网关的环境变量，但网关自己的口令、密钥和授权码不会传下去：`IOT_GATEWAY_ADMIN_PASSWORD`、`MAIEN_LICENSE`，以及 `IOT_GATEWAY_` 开头且以 `_PASSWORD`、`_SECRET`、`_TOKEN`、`_KEY` 结尾的变量。插件需要自己的凭据时写在插件自己的配置里。
 - 插件在 Web 插件页面中按描述文件的 `name` 显示和启停。
 
 ```json
